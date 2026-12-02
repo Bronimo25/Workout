@@ -303,6 +303,10 @@ main{padding:.6rem .9rem calc(var(--tabbar-h) + 90px + env(safe-area-inset-botto
 .field input,.field select,.field textarea{width:100%;height:48px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg-alt);padding:0 .85rem;font-size:16px;outline:none;}
 .field textarea{height:84px;padding:.6rem .85rem;resize:none;}
 .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);}
+/* iOS Safari giver dato-/tidsfelter en indbygget minimumsbredde og centreret tekst — tving dem til samme bredde som de andre felter */
+.field input[type="date"],.field input[type="datetime-local"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;line-height:48px;text-align:left;}
+.field input[type="date"]::-webkit-date-and-time-value,.field input[type="datetime-local"]::-webkit-date-and-time-value{text-align:left;margin:0;}
+.two > *{min-width:0;}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;}
 .btns{display:flex;gap:.6rem;margin-top:.4rem;}
 .btn{flex:1;height:52px;border-radius:14px;border:none;background:var(--accent);color:#fff;font-weight:600;font-size:1rem;}
