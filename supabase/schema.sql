@@ -214,3 +214,53 @@ from (values
   ('Wall balls','Helkrop','Medicinbold',false)
 ) as v(name, muscle, equipment, bw)
 where not exists (select 1 from public.workout_exercises e where e.user_id is null and lower(e.name) = lower(v.name));
+
+-- Skjulte øvelser (migration "workout_hidden_exercises"): kartotek-øvelser brugeren ikke vil se i oversigten
+alter table public.workout_settings add column hidden_exercises uuid[] not null default '{}';
+
+-- Push-notifikationer (migration "workout_push"): påmindelse om at træne + dagens motivationscitat.
+-- Sendes af edge function supabase/functions/traening-push, som pg_cron kalder hvert kvarter.
+-- VAPID-nøglerne deles med Indkøb og Cyklus (shopping_push_config).
+create table public.workout_push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  user_agent text,
+  created_at timestamptz not null default now()
+);
+create index workout_push_subscriptions_user_idx on public.workout_push_subscriptions(user_id);
+alter table public.workout_push_subscriptions enable row level security;
+create policy "own rows workout_push_subscriptions" on public.workout_push_subscriptions for all to authenticated
+  using (public.is_allowed_user() and user_id = (select auth.uid())) with check (public.is_allowed_user() and user_id = (select auth.uid()));
+
+alter table public.workout_settings
+  add column remind_enabled boolean not null default false,
+  add column remind_time time not null default '17:00',
+  add column remind_when text not null default 'planned' check (remind_when in ('planned','always','behind')),
+  add column quote_enabled boolean not null default false,
+  add column quote_time time not null default '07:30';
+
+create table public.workout_push_log (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null,
+  ref_date date not null,
+  sent_at timestamptz not null default now(),
+  primary key (user_id, kind, ref_date)
+);
+alter table public.workout_push_log enable row level security;
+
+create table public.workout_push_cron (id int primary key, key text not null);
+alter table public.workout_push_cron enable row level security;
+insert into public.workout_push_cron values (1, replace(gen_random_uuid()::text,'-','') || replace(gen_random_uuid()::text,'-',''));
+
+select cron.schedule('traening-push-tick', '*/15 * * * *', $$
+  select net.http_post(
+    url := 'https://vydqkefzithnugprzreo.supabase.co/functions/v1/traening-push',
+    body := '{"action":"tick"}'::jsonb,
+    headers := jsonb_build_object('Content-Type','application/json','x-cron-key',(select key from public.workout_push_cron where id = 1)),
+    timeout_milliseconds := 60000
+  );
+$$);
+select cron.schedule('traening-push-log-purge', '41 4 * * *', $$delete from public.workout_push_log where sent_at < now() - interval '60 days'$$);

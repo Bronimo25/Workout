@@ -24,10 +24,16 @@ og alle træningsdata er personlige (RLS på `auth.uid()`).
   km pr. uge, træningstid pr. uge og kropsvægt/talje/hvilepuls
 - **Øvelseskartotek** med 72 øvelser. Hver har en dansk forklaring (muskler, trin, tips) og billeder af start-/slutposition
   (68 af dem, fra [free-exercise-db](https://github.com/yuhonas/free-exercise-db), public domain). Tryk på ⓘ eller på øvelsens billede
+- **Notifikationer** (Indstillinger → Notifikationer): påmindelse om at træne (dage med plan / hver dag / når du er bagud
+  med ugemålet) på et valgfrit tidspunkt — kun hvis du ikke allerede har trænet — og et dagligt motivationscitat,
+  som også vises på forsiden. Kræver at appen er lagt på hjemmeskærmen på iPhone (iOS 16.4+)
+- **Skjulte øvelser**: skjul kartotek-øvelser, du ikke bruger, fra oversigten (de kan stadig søges frem)
 - Egne øvelser, ugemål, standardpause, lyd, lys/mørk tilstand. Kan installeres på hjemmeskærmen (PWA)
 
 ## Filer
 - `exinfo.js` — forklaringer og billedstier til de indbyggede øvelser (nøgle = navn)
+- `quotes.js` — dagens motivationscitat (samme liste ligger i edge function'en)
+- `supabase/functions/traening-push/` — edge function der sender notifikationer (pg_cron hvert kvarter)
 - `img/ex/` — øvelsesbilleder (komprimeret til 480 px)
 
 ## Database

@@ -145,6 +145,11 @@ main{padding:.6rem .9rem calc(var(--tabbar-h) + 90px + env(safe-area-inset-botto
 .qbtn b{font-size:.93rem;}
 .qbtn small{color:var(--muted);font-size:.76rem;line-height:1.3;}
 
+/* ---------- Dagens citat ---------- */
+.quote-card{position:relative;background:var(--bg-alt);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:16px;padding:.85rem 1rem .85rem 2.4rem;margin:0 0 .8rem;font-family:'Source Serif 4',Georgia,serif;font-size:1.02rem;line-height:1.4;box-shadow:var(--shadow);}
+.quote-card .qm{position:absolute;left:.7rem;top:.25rem;font-size:2.2rem;color:var(--accent);line-height:1;}
+.quote-card small{display:block;font-family:'Inter',sans-serif;font-size:.78rem;color:var(--muted);margin-top:.35rem;}
+
 /* ---------- Planer ---------- */
 .plan-card{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg-alt);border-radius:18px;padding:.95rem 1rem;margin-bottom:.65rem;box-shadow:var(--shadow);}
 .plan-card:active{transform:scale(.99);}
@@ -304,8 +309,8 @@ main{padding:.6rem .9rem calc(var(--tabbar-h) + 90px + env(safe-area-inset-botto
 .field textarea{height:84px;padding:.6rem .85rem;resize:none;}
 .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);}
 /* iOS Safari giver dato-/tidsfelter en indbygget minimumsbredde og centreret tekst — tving dem til samme bredde som de andre felter */
-.field input[type="date"],.field input[type="datetime-local"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;line-height:48px;text-align:left;}
-.field input[type="date"]::-webkit-date-and-time-value,.field input[type="datetime-local"]::-webkit-date-and-time-value{text-align:left;margin:0;}
+.field input[type="date"],.field input[type="datetime-local"],.field input[type="time"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;line-height:48px;text-align:left;}
+.field input[type="date"]::-webkit-date-and-time-value,.field input[type="datetime-local"]::-webkit-date-and-time-value,.field input[type="time"]::-webkit-date-and-time-value{text-align:left;margin:0;}
 .two > *{min-width:0;}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:.7rem;}
 .btns{display:flex;gap:.6rem;margin-top:.4rem;}

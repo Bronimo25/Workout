@@ -69,11 +69,25 @@ const TEMPLATES = [
   {name:'Cardio + core', icon:'🚣', notes:'Kondition efterfulgt af mave.', items:[{n:'Romaskine',min:15,km:3},{n:'Cykling',min:20},{n:'Ab wheel',s:3,r:10},{n:'Russian twist',s:3,r:20}]},
 ];
 
+/* ---------- Indstillinger ---------- */
+const DEFAULT_SETTINGS = {weekly_goal: 3, default_rest_sec: 90, sound: true, remind_enabled: false, remind_time: '17:00', remind_when: 'planned', quote_enabled: false, quote_time: '07:30', hidden_exercises: []};
+function pickSettings(o){
+  const r = {};
+  for(const k of Object.keys(DEFAULT_SETTINGS)) if(o && o[k] !== undefined && o[k] !== null) r[k] = o[k];
+  for(const k of ['remind_time', 'quote_time']) if(r[k]) r[k] = String(r[k]).slice(0, 5);
+  return r;
+}
+function saveSettingsPatch(patch){
+  Object.assign(state.settings, patch); saveCache(); render();
+  return db(sb.from('workout_settings').upsert(pickSettings(state.settings)));
+}
+const hiddenSet = () => new Set(state.settings.hidden_exercises || []);
+
 /* ---------- State ---------- */
 const state = {
   me: ls.get('traening-me', ''),
   exercises: [], plans: [], sessions: [], sets: [], body: [],
-  settings: Object.assign({weekly_goal: 3, default_rest_sec: 90, sound: true}, ls.get('traening-settings', {})),
+  settings: Object.assign({}, DEFAULT_SETTINGS, ls.get('traening-settings', {})),
   tab: ls.get('traening-tab', 'home'),
   active: ls.get('traening-active', null),
   queue: ls.get('traening-queue', []),
@@ -145,7 +159,7 @@ async function refresh(){
       fetchAll('workout_body', 'measured_on', false), sb.from('workout_settings').select('*').maybeSingle()
     ]);
     Object.assign(state, {exercises, plans, sessions, sets, body});
-    if(settings.data) state.settings = {weekly_goal: settings.data.weekly_goal, default_rest_sec: settings.data.default_rest_sec, sound: settings.data.sound};
+    if(settings.data) state.settings = Object.assign({}, DEFAULT_SETTINGS, pickSettings(settings.data));
     saveCache(); derive(); render(); setSync();
   }catch(e){ console.error('Kunne ikke hente data', e); setSync('offline'); }
   refreshing = false;
@@ -339,6 +353,7 @@ function viewHome(){
   setTimeout(bindHome, 0);
   return `
     <div class="hello"><h2>${greet}${state.me ? ', ' + esc(state.me) : ''}</h2><p>${now.toLocaleDateString('da-DK', {weekday:'long', day:'numeric', month:'long'})}</p></div>
+    ${state.settings.quote_enabled && typeof quoteOfDay === 'function' ? (q => `<div class="quote-card"><span class="qm">“</span>${esc(q.text)}${q.author ? `<small>— ${esc(q.author)}</small>` : ''}</div>`)(quoteOfDay()) : ''}
     ${todayHtml}
     <div class="card">
       <div class="goal">
@@ -417,7 +432,7 @@ function exThumb(name, kind, size = 42){
   if(inf && inf.images.length) return `<img class="thumb" src="${inf.images[inf.images.length > 1 ? 1 : 0]}" alt="" loading="lazy" style="width:${size}px;height:${size}px">`;
   return `<span class="ic ${kind === 'cardio' ? 'cardio' : ''}" style="width:${size}px;height:${size}px">${kind === 'cardio' ? cardioIcon(name) : '🏋️'}</span>`;
 }
-function openExerciseInfo(ref){
+function openExerciseInfo(ref, onChange){
   const ex = typeof ref === 'string' ? (D.exById.get(ref) || D.byName.get(ref.toLowerCase())) : ref;
   if(!ex) return;
   const inf = infoOf(ex.name);
@@ -438,9 +453,18 @@ function openExerciseInfo(ref){
     <div class="section-label">Din historik</div>
     <p class="muted" style="margin:0 0 .6rem">${hist.length ? `Lavet ${hist.length} gang${hist.length === 1 ? '' : 'e'} · sidst ${dayLabel(hist[0].session.started_at).toLowerCase()}${rec ? '<br>🏆 ' + rec : ''}` : 'Ikke lavet endnu.'}</p>
     ${hist.length ? '<button class="btn secondary" data-hist type="button" style="width:100%">Se alle sæt</button>' : ''}
+    ${ex.id && D.exById.has(ex.id) ? `<button class="btn secondary" data-hide type="button" style="width:100%;margin-top:.6rem">${hiddenSet().has(ex.id) ? '👁 Vis i oversigten igen' : '🙈 Skjul i oversigten'}</button>` : ''}
     ${imgs.length ? '<p class="muted" style="font-size:.72rem;text-align:center;margin-top:1.4rem">Billeder: free-exercise-db (public domain)</p>' : ''}
   `});
   const h = s.q('[data-hist]'); if(h) h.onclick = () => openExerciseHistory(key, ex.name);
+  const hb = s.q('[data-hide]'); if(hb) hb.onclick = () => {
+    const set = hiddenSet(), was = set.has(ex.id);
+    was ? set.delete(ex.id) : set.add(ex.id);
+    saveSettingsPatch({hidden_exercises: [...set]});
+    hb.textContent = was ? '🙈 Skjul i oversigten' : '👁 Vis i oversigten igen';
+    showToast(was ? `${ex.name} vises igen` : `${ex.name} er skjult — find den under Indstillinger → Skjulte øvelser`);
+    onChange && onChange();
+  };
 }
 function cardioIcon(name){
   const n = name.toLowerCase();
@@ -609,7 +633,7 @@ function planItemHtml(it, i, n){
 /* ---------- Øvelsesvælger ---------- */
 function pickExercises({multi = true, kind = null, title = 'Vælg øvelser', onPick}){
   const sel = new Map();
-  let filter = 'Alle', query = '';
+  let filter = 'Alle', query = '', showHidden = false;
   const recentKeys = [];
   for(const sess of D.sessions.slice(0, 40)) for(const st of D.setsBySession.get(sess.id) || []) if(st.exercise_id && !recentKeys.includes(st.exercise_id)) recentKeys.push(st.exercise_id);
   const chips = kind === 'cardio' ? [] : ['Alle', ...(recentKeys.length ? ['Seneste'] : []), ...MUSCLES];
@@ -621,7 +645,10 @@ function pickExercises({multi = true, kind = null, title = 'Vælg øvelser', onP
   const draw = () => {
     if(chips.length) s.q('#pxChips').innerHTML = chips.map(c => `<button class="chip ${c === filter ? 'on' : ''}" data-chip="${c}" type="button">${c}</button>`).join('');
     const q = query.toLowerCase().trim();
+    const hidden = hiddenSet();
     let list = state.exercises.filter(e => !e.archived && (!kind || e.kind === kind));
+    const hiddenHere = list.filter(e => hidden.has(e.id) && !sel.has(e.id)).length;
+    if(!showHidden && !q) list = list.filter(e => !hidden.has(e.id) || sel.has(e.id)); // søgning finder også skjulte
     if(q) list = list.filter(e => (e.name + ' ' + e.muscle + ' ' + e.equipment).toLowerCase().includes(q));
     else if(filter === 'Seneste') list = recentKeys.map(id => D.exById.get(id)).filter(e => e && list.includes(e));
     else if(filter !== 'Alle') list = list.filter(e => e.muscle === filter);
@@ -633,10 +660,11 @@ function pickExercises({multi = true, kind = null, title = 'Vælg øvelser', onP
       <button class="row pick-row ${sel.has(e.id) ? 'sel' : ''}" data-ex="${e.id}" type="button" style="min-height:54px">
         ${multi ? `<span class="box">${sel.has(e.id) ? '✓' : ''}</span>` : ''}
         ${exThumb(e.name, e.kind, 44)}
-        <span class="t"><b>${esc(e.name)}</b><small>${esc([e.equipment, e.user_id ? 'Egen' : '', (D.hist.get(e.id) || []).length ? D.hist.get(e.id).length + '×' : ''].filter(Boolean).join(' · '))}</small></span>
+        <span class="t"><b>${esc(e.name)}</b><small>${esc([e.equipment, e.user_id ? 'Egen' : '', hidden.has(e.id) ? 'Skjult' : '', (D.hist.get(e.id) || []).length ? D.hist.get(e.id).length + '×' : ''].filter(Boolean).join(' · '))}</small></span>
         <span class="info-btn" data-info="${e.id}" role="button" aria-label="Sådan gør du">ⓘ</span>
       </button>`).join('')).join('');
-    s.q('#pxList').innerHTML = html ? `<div class="list">${html}</div>` : `<div class="empty" style="padding-top:1.5rem"><p>Ingen øvelser fundet.</p><button class="btn small" data-newq type="button">Opret "${esc(query)}"</button></div>`;
+    s.q('#pxList').innerHTML = (html ? `<div class="list">${html}</div>` : `<div class="empty" style="padding-top:1.5rem"><p>Ingen øvelser fundet.</p>${query ? `<button class="btn small" data-newq type="button">Opret "${esc(query)}"</button>` : ''}</div>`)
+      + (!q && hiddenHere ? `<div style="text-align:center;margin:.8rem 0"><button class="link-btn" data-showhidden type="button">${showHidden ? 'Skjul' : 'Vis'} ${hiddenHere} skjulte øvelse${hiddenHere === 1 ? '' : 'r'}</button></div>` : '');
     if(multi){ const d = s.q('[data-done]'); d.disabled = !sel.size; d.textContent = sel.size ? `Tilføj (${sel.size})` : 'Tilføj'; }
   };
   draw();
@@ -645,7 +673,8 @@ function pickExercises({multi = true, kind = null, title = 'Vælg øvelser', onP
   s.body.addEventListener('click', e => {
     const c = e.target.closest('[data-chip]'); if(c){ filter = c.dataset.chip; query = ''; search.value = ''; draw(); return; }
     if(e.target.closest('[data-newq]')) return createNew(query);
-    const inf = e.target.closest('[data-info]'); if(inf){ e.stopPropagation(); return openExerciseInfo(inf.dataset.info); }
+    if(e.target.closest('[data-showhidden]')){ showHidden = !showHidden; return draw(); }
+    const inf = e.target.closest('[data-info]'); if(inf){ e.stopPropagation(); return openExerciseInfo(inf.dataset.info, draw); }
     const r = e.target.closest('[data-ex]'); if(!r) return;
     const ex = D.exById.get(r.dataset.ex);
     if(!multi){ s.close(); onPick([ex]); return; }
@@ -1489,6 +1518,10 @@ function openSettings(){
     <div class="field"><label>Standard pause mellem sæt</label><div class="seg" id="stRest" style="margin:0">${[60, 90, 120, 180].map(x => `<button type="button" data-r="${x}" class="${x === st.default_rest_sec ? 'on' : ''}">${fmtClock(x)}</button>`).join('')}</div></div>
     <label class="toggle-row"><span>Lyd ved pause-slut og rekorder<small>Telefonen vibrerer også (Android)</small></span><span class="switch"><input type="checkbox" id="stSound" ${st.sound ? 'checked' : ''}><span></span></span></label>
     <div class="field"><label>Udseende</label><div class="seg" id="stTheme" style="margin:0">${[['system', 'Auto'], ['light', 'Lys'], ['dark', 'Mørk']].map(([k, l]) => `<button type="button" data-t="${k}" class="${k === theme ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="list" style="margin-bottom:1rem">
+      <button class="row" data-notif type="button"><span class="ic">🔔</span><span class="t"><b>Notifikationer</b><small>${[state.settings.remind_enabled ? 'Påmindelse kl. ' + state.settings.remind_time : '', state.settings.quote_enabled ? 'Citat kl. ' + state.settings.quote_time : ''].filter(Boolean).join(' · ') || 'Påmindelse om at træne og dagens citat'}</small></span><span class="chev">›</span></button>
+      <button class="row" data-hidden type="button"><span class="ic">🙈</span><span class="t"><b>Skjulte øvelser</b><small>${(state.settings.hidden_exercises || []).length ? state.settings.hidden_exercises.length + ' skjult fra oversigten' : 'Vælg øvelser, du ikke vil se i oversigten'}</small></span><span class="chev">›</span></button>
+    </div>
     <div class="section-label">Mine øvelser</div>
     <div class="list" style="margin-bottom:1rem">${own.map(e => `<button class="row" data-ex="${e.id}" type="button" style="min-height:52px"><span class="t"><b>${esc(e.name)}</b><small>${esc([e.kind === 'cardio' ? 'Cardio' : 'Styrke', e.muscle, e.equipment].filter(Boolean).join(' · '))}</small></span><span class="chev">›</span></button>`).join('')}
       <button class="row" data-newex type="button" style="min-height:52px;color:var(--accent);font-weight:600">+ Ny øvelse</button></div>
@@ -1497,21 +1530,161 @@ function openSettings(){
   `, onClose: saveSettings});
   function saveSettings(){
     const changed = st.weekly_goal !== state.settings.weekly_goal || st.default_rest_sec !== state.settings.default_rest_sec || st.sound !== state.settings.sound;
-    if(!changed) return;
-    state.settings = st; saveCache(); render();
-    db(sb.from('workout_settings').upsert({...st}));
+    if(changed) saveSettingsPatch({weekly_goal: st.weekly_goal, default_rest_sec: st.default_rest_sec, sound: st.sound});
   }
   s.qa('[data-g]').forEach(b => b.onclick = () => { st.weekly_goal = Math.min(14, Math.max(1, st.weekly_goal + (+b.dataset.g))); s.q('#stGoal').value = st.weekly_goal; });
   s.qa('#stRest [data-r]').forEach(b => b.onclick = () => { st.default_rest_sec = +b.dataset.r; s.qa('#stRest button').forEach(x => x.classList.toggle('on', x === b)); });
   s.q('#stSound').onchange = e => { st.sound = e.target.checked; if(st.sound){ unlockAudio(); const prev = state.settings.sound; state.settings.sound = true; beep(false); state.settings.sound = prev; } };
   s.qa('#stTheme [data-t]').forEach(b => b.onclick = () => { setTheme(b.dataset.t); s.qa('#stTheme button').forEach(x => x.classList.toggle('on', x === b)); });
   s.qa('[data-ex]').forEach(b => b.onclick = () => openOwnExercise(b.dataset.ex, s));
+  s.q('[data-notif]').onclick = () => { s.close(); openNotifications(); };
+  s.q('[data-hidden]').onclick = () => { s.close(); openHiddenExercises(); };
   s.q('[data-newex]').onclick = () => { s.close(); openExerciseEditor({}, () => { showToast('Øvelsen er oprettet'); openSettings(); }); };
   s.q('[data-logout]').onclick = async () => {
     if(state.active && !await confirmSheet('Log ud?', 'Du har en træning i gang. Den bliver liggende på denne telefon.', 'Log ud')) return;
     await sb.auth.signOut(); ls.del('traening-cache'); location.reload();
   };
 }
+/* ---------- Skjulte øvelser ---------- */
+function openHiddenExercises(){
+  const set = hiddenSet(), start = [...set].sort().join();
+  let query = '';
+  const s = openSheet({title: 'Skjulte øvelser', full: true, body: `
+    <p class="muted" style="margin:0 0 .8rem">Slå fra for de øvelser, du ikke vil se, når du vælger øvelser. De forsvinder ikke — du kan stadig søge dem frem, og din historik bevares.</p>
+    <input class="search" id="hxSearch" placeholder="Søg øvelse …" type="search" autocomplete="off">
+    <div id="hxList" style="margin-top:.8rem"></div>`,
+    foot: `<button class="btn secondary" data-all type="button">Vis alle</button><button class="btn" data-done type="button">Færdig</button>`,
+    onClose: () => { if([...set].sort().join() !== start) saveSettingsPatch({hidden_exercises: [...set]}); }});
+  const draw = () => {
+    const q = query.toLowerCase().trim();
+    const groups = new Map();
+    for(const e of state.exercises.filter(x => !x.archived && (!q || x.name.toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name, 'da'))){
+      const g = e.muscle || 'Andet'; if(!groups.has(g)) groups.set(g, []); groups.get(g).push(e);
+    }
+    const order = [...MUSCLES, 'Andet'];
+    s.q('#hxList').innerHTML = `<div class="list">${[...groups.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([g, arr]) => `<div class="pick-head">${esc(g)} <span style="float:right;text-transform:none;letter-spacing:0">${arr.filter(e => !set.has(e.id)).length}/${arr.length} vises</span></div>` + arr.map(e => `
+      <label class="row" style="min-height:56px;cursor:pointer;${set.has(e.id) ? 'opacity:.55' : ''}">${exThumb(e.name, e.kind, 40)}<span class="t"><b>${esc(e.name)}</b><small>${esc([e.equipment, e.user_id ? 'Egen' : ''].filter(Boolean).join(' · '))}</small></span>
+        <span class="switch"><input type="checkbox" data-hx="${e.id}" ${set.has(e.id) ? '' : 'checked'}><span></span></span></label>`).join('')).join('')}</div>`;
+  };
+  draw();
+  s.q('#hxSearch').addEventListener('input', e => { query = e.target.value; draw(); });
+  s.body.addEventListener('change', e => { const id = e.target.dataset.hx; if(!id) return; e.target.checked ? set.delete(id) : set.add(id); const y = s.body.scrollTop; draw(); s.body.scrollTop = y; });
+  s.q('[data-all]').onclick = () => { set.clear(); draw(); };
+  s.q('[data-done]').onclick = () => s.close();
+}
+
+/* ---------- Notifikationer (push) ---------- */
+const PUSH_FN = SUPABASE_URL + '/functions/v1/traening-push';
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function b64ToUint8(b64){
+  const padding = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+async function pushState(){
+  if(!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return {supported: false};
+  const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, rej) => setTimeout(() => rej(new Error('sw')), 5000))]);
+  const sub = await reg.pushManager.getSubscription();
+  let row = null;
+  if(sub){ const { data } = await sb.from('workout_push_subscriptions').select('id').eq('endpoint', sub.endpoint).maybeSingle(); row = data; }
+  return {supported: true, reg, sub, row, permission: Notification.permission};
+}
+async function enablePush(){
+  const perm = await Notification.requestPermission();
+  if(perm !== 'granted') throw new Error(perm === 'denied' ? 'denied' : 'dismissed');
+  const reg = await navigator.serviceWorker.ready;
+  const { publicKey } = await (await fetch(PUSH_FN + '?action=key')).json();
+  let sub = await reg.pushManager.getSubscription();
+  if(!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToUint8(publicKey)});
+  const j = sub.toJSON();
+  const { error } = await sb.from('workout_push_subscriptions').upsert({endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent.slice(0, 200)}, {onConflict: 'endpoint'});
+  if(error) throw error;
+}
+async function disablePush(st){
+  if(st.sub){ await sb.from('workout_push_subscriptions').delete().eq('endpoint', st.sub.endpoint); await st.sub.unsubscribe().catch(() => {}); }
+}
+const REMIND_WHEN = [['planned', 'Dage med plan', 'Kun på de ugedage, hvor en af dine planer står på programmet.'], ['always', 'Hver dag', 'Hver dag, hvor du ikke har trænet endnu.'], ['behind', 'Når jeg er bagud', 'Kun når du er ved at misse dit ugemål, fx fredag med 2 træninger tilbage.']];
+function openNotifications(){
+  const s = openSheet({title: 'Notifikationer', full: true, body: '<p class="muted">Henter…</p>'});
+  const draw = async () => {
+    const st = await pushState().catch(() => ({supported: false}));
+    if(s.closed) return;
+    const S = state.settings, phoneOn = !!(st.supported && st.sub && st.row && st.permission === 'granted');
+    let phone;
+    if(!st.supported){
+      const iosHow = `<div class="list" style="margin:.6rem 0 1rem">
+          <div class="row" style="cursor:default"><span class="ic">1️⃣</span><span class="t"><b>Åbn ${esc(location.host)} i Safari</b></span></div>
+          <div class="row" style="cursor:default"><span class="ic">2️⃣</span><span class="t"><b>Del-knappen → Føj til hjemmeskærm</b></span></div>
+          <div class="row" style="cursor:default"><span class="ic">3️⃣</span><span class="t"><b>Åbn Træning fra ikonet</b><small>og kom tilbage hertil</small></span></div></div>`;
+      phone = isIOS() && !isStandalone()
+        ? `<div class="card pad" style="margin-bottom:1rem"><b>📱 Læg appen på hjemmeskærmen først</b><p class="muted" style="margin:.3rem 0 0">På iPhone kan kun apps på hjemmeskærmen få notifikationer (iOS 16.4 eller nyere).</p>${iosHow}</div>`
+        : `<div class="card pad" style="margin-bottom:1rem"><b>Notifikationer understøttes ikke her</b><p class="muted" style="margin:.3rem 0 0">${isIOS() ? 'Slet ikonet på hjemmeskærmen og læg det på igen fra Safari. Kræver iOS 16.4 eller nyere.' : 'Brug Chrome på Android, eller læg appen på hjemmeskærmen.'}</p></div>`;
+    } else {
+      phone = `${st.permission === 'denied' ? `<div class="card pad" style="margin-bottom:.8rem"><b>🚫 Notifikationer er blokeret</b><p class="muted" style="margin:.3rem 0 0">${isIOS() ? 'Gå til iPhonens Indstillinger → Notifikationer → Træning og slå "Tillad notifikationer" til.' : 'Tillad notifikationer for siden i browserens indstillinger.'}</p></div>` : ''}
+        <label class="toggle-row"><span>🔔 Notifikationer på denne telefon<small>${phoneOn ? 'Slået til' : 'Slå til for at få beskederne herunder'}</small></span><span class="switch"><input type="checkbox" id="nfPhone" ${phoneOn ? 'checked' : ''}><span></span></span></label>`;
+    }
+    s.body.innerHTML = `
+      ${phone}
+      <div class="section-label">Påmindelse om at træne</div>
+      <label class="toggle-row"><span>💪 Husk mig på at træne<small>Kun hvis du ikke allerede har trænet den dag</small></span><span class="switch"><input type="checkbox" id="nfRemind" ${S.remind_enabled ? 'checked' : ''}><span></span></span></label>
+      <div id="nfRemindOpts" class="${S.remind_enabled ? '' : 'hidden'}">
+        <div class="field"><label>Hvornår</label><div class="seg" id="nfWhen" style="margin:0">${REMIND_WHEN.map(([k, l]) => `<button type="button" data-w="${k}" class="${S.remind_when === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+          <p class="muted" id="nfWhenHelp" style="margin:.45rem .2rem 0;font-size:.8rem">${REMIND_WHEN.find(x => x[0] === S.remind_when)[2]}</p></div>
+        <div class="field"><label>Klokken</label><input type="time" id="nfRemindTime" value="${esc(S.remind_time)}"></div>
+      </div>
+      <div class="section-label">Dagens motivation</div>
+      <label class="toggle-row"><span>✨ Dagligt motivationscitat<small>Som notifikation og øverst på forsiden</small></span><span class="switch"><input type="checkbox" id="nfQuote" ${S.quote_enabled ? 'checked' : ''}><span></span></span></label>
+      <div id="nfQuoteOpts" class="${S.quote_enabled ? '' : 'hidden'}">
+        <div class="field"><label>Klokken</label><input type="time" id="nfQuoteTime" value="${esc(S.quote_time)}"></div>
+        ${typeof quoteOfDay === 'function' ? (q => `<div class="quote-card" style="margin:0 0 1rem"><span class="qm">“</span>${esc(q.text)}${q.author ? `<small>— ${esc(q.author)}</small>` : ''}</div>`)(quoteOfDay()) : ''}
+      </div>
+      ${(S.remind_enabled || S.quote_enabled) && !phoneOn && st.supported ? '<p class="muted" style="margin:0 0 1rem">⚠️ Slå "Notifikationer på denne telefon" til øverst for at få beskederne.</p>' : ''}
+      ${phoneOn ? `<div class="btns"><button class="btn secondary" data-test="remind" type="button">Send testbesked</button>${S.quote_enabled ? '<button class="btn secondary" data-test="quote" type="button">Test citat</button>' : ''}</div>` : ''}
+      <p class="muted" style="font-size:.76rem;margin-top:1rem">Påmindelser og citat gælder alle dine telefoner med notifikationer slået til. Tidspunktet er dansk tid og kan forsinkes op til 15 minutter.</p>`;
+    const ph = s.q('#nfPhone');
+    if(ph) ph.onchange = async () => {
+      ph.disabled = true;
+      try{
+        if(ph.checked){ await enablePush(); showToast('Notifikationer er slået til'); if(!S.remind_enabled && !S.quote_enabled) await saveSettingsPatch({remind_enabled: true}); }
+        else { await disablePush(st); showToast('Notifikationer er slået fra på denne telefon'); }
+      }catch(err){ showToast(err.message === 'denied' ? 'Notifikationer er blokeret i telefonens indstillinger' : err.message === 'dismissed' ? 'Du skal trykke "Tillad"' : 'Det lykkedes ikke: ' + (err.message || err)); }
+      draw();
+    };
+    s.q('#nfRemind').onchange = e => { saveSettingsPatch({remind_enabled: e.target.checked}); draw(); };
+    s.q('#nfQuote').onchange = e => { saveSettingsPatch({quote_enabled: e.target.checked}); draw(); };
+    s.qa('#nfWhen [data-w]').forEach(b => b.onclick = () => {
+      saveSettingsPatch({remind_when: b.dataset.w});
+      s.qa('#nfWhen button').forEach(x => x.classList.toggle('on', x === b));
+      s.q('#nfWhenHelp').textContent = REMIND_WHEN.find(x => x[0] === b.dataset.w)[2];
+      if(b.dataset.w === 'planned' && !state.plans.some(p => (p.weekdays || []).length)) showToast('Tip: vælg faste dage på dine planer, så du får påmindelser på de dage');
+    });
+    const tt = (id, key) => { const el = s.q(id); if(el) el.onchange = () => { if(el.value) saveSettingsPatch({[key]: el.value.slice(0, 5)}); }; };
+    tt('#nfRemindTime', 'remind_time'); tt('#nfQuoteTime', 'quote_time');
+    s.qa('[data-test]').forEach(b => b.onclick = async () => {
+      const label = b.textContent; b.disabled = true; b.textContent = 'Sender…';
+      try{
+        const { data: { session } } = await sb.auth.getSession();
+        const r = await (await fetch(PUSH_FN, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token}, body: JSON.stringify({action: 'test', kind: b.dataset.test})})).json();
+        showToast(r.sent ? 'Testbesked sendt — den dukker op om et øjeblik' : 'Kunne ikke sende testbesked');
+      }catch{ showToast('Kunne ikke sende testbesked'); }
+      b.disabled = false; b.textContent = label;
+    });
+  };
+  draw();
+}
+
+/* ---------- Åbnet fra en notifikation (?plan=… / ?start=1) ---------- */
+function handleLaunch(search){
+  const p = new URLSearchParams(search || location.search);
+  if(!p.has('plan') && !p.has('start')) return;
+  history.replaceState(null, '', location.pathname);
+  if(state.active) return openWorkout();
+  const plan = p.get('plan') && state.plans.find(x => x.id === p.get('plan'));
+  if(plan) openPlanDetail(plan.id); else openStartSheet();
+}
+if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if(e.data && e.data.type === 'open' && booted) handleLaunch(new URL(e.data.url, location.href).search); });
+
 function openOwnExercise(id, parent){
   const e = D.exById.get(id); if(!e) return;
   const used = (D.hist.get(id) || []).length;
@@ -1543,6 +1716,7 @@ async function boot(session){
     state.me = name; ls.set('traening-me', name);
   }
   await refresh();
+  handleLaunch();
 }
 
 loadCache();
