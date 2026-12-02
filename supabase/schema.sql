@@ -187,3 +187,30 @@ insert into public.workout_exercises (user_id, name, kind, muscle, equipment, bo
   (null,'Sjippetov','cardio','Kondition','Sjippetov',false),
   (null,'Trappemaskine','cardio','Kondition','Maskine',false),
   (null,'SkiErg','cardio','Kondition','Maskine',false);
+
+-- Flere populære øvelser (migration "workout_more_exercises")
+insert into public.workout_exercises (user_id, name, kind, muscle, equipment, bodyweight)
+select null, v.name, 'strength', v.muscle, v.equipment, v.bw
+from (values
+  ('Pec deck','Bryst','Maskine',false),
+  ('Skråbænkpres med stang','Bryst','Vægtstang',false),
+  ('T-bar roning','Ryg','Vægtstang',false),
+  ('Hyperextensions','Ryg','Kropsvægt',true),
+  ('Arnold press','Skuldre','Håndvægte',false),
+  ('Shrugs','Skuldre','Håndvægte',false),
+  ('Reverse flyes','Skuldre','Håndvægte',false),
+  ('Preacher curl','Arme','Vægtstang',false),
+  ('Skull crushers','Arme','Vægtstang',false),
+  ('Hack squat','Ben','Maskine',false),
+  ('Step-ups','Ben','Håndvægte',false),
+  ('Siddende lægløft','Ben','Maskine',false),
+  ('Abduktor','Ben','Maskine',false),
+  ('Adduktor','Ben','Maskine',false),
+  ('Cable crunch','Core','Kabel',false),
+  ('Mountain climbers','Core','Kropsvægt',true),
+  ('Dead bug','Core','Kropsvægt',true),
+  ('Box jumps','Helkrop','Kropsvægt',true),
+  ('Thrusters','Helkrop','Vægtstang',false),
+  ('Wall balls','Helkrop','Medicinbold',false)
+) as v(name, muscle, equipment, bw)
+where not exists (select 1 from public.workout_exercises e where e.user_id is null and lower(e.name) = lower(v.name));

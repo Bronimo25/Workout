@@ -630,7 +630,7 @@ function openExerciseEditor(ex, onSaved){
     <div class="seg" id="exKind"><button type="button" data-k="strength" class="${e.kind === 'strength' ? 'on' : ''}">🏋️ Styrke</button><button type="button" data-k="cardio" class="${e.kind === 'cardio' ? 'on' : ''}">🏃 Cardio</button></div>
     <div class="two"><div class="field"><label>Muskelgruppe</label><select id="exMuscle">${MUSCLES.map(m => `<option ${m === e.muscle ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
     <div class="field"><label>Udstyr</label><input id="exEquip" value="${esc(e.equipment)}" placeholder="Fx Maskine" list="equipList"></div></div>
-    <datalist id="equipList">${['Vægtstang','Håndvægte','Maskine','Kabel','Kettlebell','Kropsvægt','Elastik','Løb','Cykel','Romaskine','Svømning'].map(x => `<option value="${x}">`).join('')}</datalist>
+    <datalist id="equipList">${['Vægtstang','Håndvægte','Maskine','Kabel','Kettlebell','Kropsvægt','Medicinbold','Elastik','Løb','Cykel','Romaskine','Svømning'].map(x => `<option value="${x}">`).join('')}</datalist>
     <label class="toggle-row"><span>Kropsvægtsøvelse<small>Vægt er valgfri (ekstra kg)</small></span><span class="switch"><input type="checkbox" id="exBw" ${e.bodyweight ? 'checked' : ''}><span></span></span></label>
     <div class="field"><label>Noter</label><textarea id="exNotes" placeholder="Fx sædehøjde 4, greb …">${esc(e.notes)}</textarea></div>
   `, foot: `<button class="btn" data-save type="button">Gem øvelse</button>`});
