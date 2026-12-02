@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Træning</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#F7F5F0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Træning">
+<meta name="format-detection" content="telephone=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ---------- Login ---------- -->
+<div class="auth hidden" id="auth">
+  <div class="auth-card" id="loginCard">
+    <img class="auth-logo" src="icons/icon-192.png" alt="">
+    <h2>Træning</h2>
+    <p class="lead">Planer, styrke og cardio. Log ind med samme konto som Budgetoverblik og Indkøb.</p>
+    <div class="field"><label for="authEmail">E-mail</label><input type="email" id="authEmail" autocomplete="username" inputmode="email"></div>
+    <div class="field"><label for="authPassword">Adgangskode</label><input type="password" id="authPassword" autocomplete="current-password"></div>
+    <div class="err" id="authError"></div>
+    <div class="btns">
+      <button class="btn secondary" id="authSignupBtn" type="button">Opret konto</button>
+      <button class="btn" id="authLoginBtn" type="button">Log ind</button>
+    </div>
+    <div class="forgot"><button class="link-btn" id="authForgotBtn" type="button">Glemt adgangskode?</button></div>
+  </div>
+  <div class="auth-card hidden" id="recoveryCard">
+    <img class="auth-logo" src="icons/icon-192.png" alt="">
+    <h2>Ny adgangskode</h2>
+    <p class="lead">Vælg en ny adgangskode. Den gælder også i Budgetoverblik og Indkøb.</p>
+    <div class="field"><label for="newPassword">Ny adgangskode</label><input type="password" id="newPassword" autocomplete="new-password" minlength="6"></div>
+    <div class="field"><label for="newPassword2">Gentag adgangskode</label><input type="password" id="newPassword2" autocomplete="new-password"></div>
+    <div class="err" id="recoveryError"></div>
+    <div class="btns"><button class="btn" id="recoverySaveBtn" type="button">Gem ny adgangskode</button></div>
+  </div>
+</div>
+
+<!-- ---------- App ---------- -->
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="top-row">
+      <h1 id="title">I dag</h1>
+      <span class="sync-dot" id="syncDot" title="Synkroniseret"></span>
+      <button class="icon-btn" id="topAction" aria-label="Tilføj" type="button"></button>
+      <button class="icon-btn" id="settingsBtn" aria-label="Indstillinger" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="view"></main>
+
+  <!-- Træning i gang (minimeret) -->
+  <button class="active-bar hidden" id="activeBar" type="button">
+    <span class="pulse"></span>
+    <span class="ab-t"><b id="abName">Træning</b><small id="abMeta"></small></span>
+    <span class="ab-time" id="abTime">0:00</span>
+  </button>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="home" type="button"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>I dag</span></button>
+    <button data-tab="plans" type="button"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>Planer</span></button>
+    <button class="tab-start" data-tab="start" type="button" aria-label="Start træning"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg></button>
+    <button data-tab="history" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Historik</span></button>
+    <button data-tab="progress" type="button"><svg viewBox="0 0 24 24"><path d="M3 20h18M6 16l4-5 4 3 5-7"/></svg><span>Fremskridt</span></button>
+  </nav>
+</div>
+
+<!-- ---------- Aktiv træning (fuld skærm) ---------- -->
+<section class="workout hidden" id="workout" aria-label="Træning i gang">
+  <header class="wk-top">
+    <button class="icon-btn" id="wkMin" type="button" aria-label="Minimér"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="wk-title">
+      <div class="wk-name" id="wkName">Træning</div>
+      <div class="wk-time" id="wkTime">0:00</div>
+    </div>
+    <button class="btn small finish" id="wkFinish" type="button">Afslut</button>
+  </header>
+  <div class="wk-progress"><span id="wkProg"></span></div>
+  <div class="wk-body" id="wkBody"></div>
+  <div class="rest hidden" id="rest">
+    <div class="rest-ring"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/><circle id="restArc" cx="22" cy="22" r="19"/></svg></div>
+    <div class="rest-t"><small>Pause</small><b id="restTime">1:30</b></div>
+    <button class="rest-b" data-rest="-15" type="button">−15</button>
+    <button class="rest-b" data-rest="15" type="button">+15</button>
+    <button class="rest-b skip" data-rest="skip" type="button">Spring over</button>
+  </div>
+</section>
+
+<div class="toast" id="toast"><span id="toastMsg"></span><button id="toastBtn" class="hidden" type="button"></button></div>
+
+<script src="app.js"></script>
+</body>
+</html>
