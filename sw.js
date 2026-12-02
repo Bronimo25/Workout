@@ -1,9 +1,10 @@
-const CACHE_NAME = 'traening-v1';
+const CACHE_NAME = 'traening-v2';
 const SHELL_FILES = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './exinfo.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

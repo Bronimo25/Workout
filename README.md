@@ -22,7 +22,13 @@ og alle træningsdata er personlige (RLS på `auth.uid()`).
 - **Historik**: kalender (styrke/cardio-farver), alle træninger pr. måned, detaljer med alle sæt, gentag, gem som plan, redigér, slet
 - **Fremskridt**: estimeret 1RM pr. øvelse, ugentlig volumen, sæt pr. muskelgruppe, rekordliste, cardio-distance/tempo,
   km pr. uge, træningstid pr. uge og kropsvægt/talje/hvilepuls
+- **Øvelseskartotek** med 72 øvelser. Hver har en dansk forklaring (muskler, trin, tips) og billeder af start-/slutposition
+  (68 af dem, fra [free-exercise-db](https://github.com/yuhonas/free-exercise-db), public domain). Tryk på ⓘ eller på øvelsens billede
 - Egne øvelser, ugemål, standardpause, lyd, lys/mørk tilstand. Kan installeres på hjemmeskærmen (PWA)
+
+## Filer
+- `exinfo.js` — forklaringer og billedstier til de indbyggede øvelser (nøgle = navn)
+- `img/ex/` — øvelsesbilleder (komprimeret til 480 px)
 
 ## Database
 Se `supabase/schema.sql` (migration `workout_schema`).

@@ -410,6 +410,38 @@ function openStartSheet(){
 function quickCardio(){
   pickExercises({kind: 'cardio', multi: false, title: 'Vælg aktivitet', onPick: ([ex]) => startWorkout({name: ex.name, icon: cardioIcon(ex.name), entries: [makeEntry(ex, {})]})});
 }
+/* ---------- Øvelsesinfo: forklaring + billeder ---------- */
+const infoOf = name => (typeof EXINFO !== 'undefined' && EXINFO[String(name || '').toLowerCase()]) || null;
+function exThumb(name, kind, size = 42){
+  const inf = infoOf(name);
+  if(inf && inf.images.length) return `<img class="thumb" src="${inf.images[inf.images.length > 1 ? 1 : 0]}" alt="" loading="lazy" style="width:${size}px;height:${size}px">`;
+  return `<span class="ic ${kind === 'cardio' ? 'cardio' : ''}" style="width:${size}px;height:${size}px">${kind === 'cardio' ? cardioIcon(name) : '🏋️'}</span>`;
+}
+function openExerciseInfo(ref){
+  const ex = typeof ref === 'string' ? (D.exById.get(ref) || D.byName.get(ref.toLowerCase())) : ref;
+  if(!ex) return;
+  const inf = infoOf(ex.name);
+  const key = exKeyOf(ex.id, ex.name), hist = D.hist.get(key) || [], b = bestFor(key);
+  const imgs = inf ? inf.images : [];
+  const rec = !b.has ? '' : ex.kind === 'cardio'
+    ? [b.distance ? `Længst ${fmt(b.distance, 2)} km` : '', b.pace ? `bedste tempo ${fmtPace(b.pace)}` : ''].filter(Boolean).join(' · ')
+    : (b.weight ? `Rekord ${fmt(b.weight)} kg · est. 1RM ${fmt(b.e1rm, 1)} kg` : `Rekord ${b.reps} reps`);
+  const s = openSheet({title: ex.name, full: true, body: `
+    ${imgs.length ? `<div class="ex-media ${imgs.length > 1 ? 'anim' : ''}">${imgs.map((src, k) => `<img src="${src}" alt="${esc(ex.name)} — ${k ? 'slutposition' : 'startposition'}">`).join('')}
+      ${imgs.length > 1 ? '<span class="ex-media-tag">Start ↔ slut</span>' : ''}</div>` : ''}
+    <div class="ex-tags">${ex.muscle ? `<span class="tag ${ex.kind === 'cardio' ? 'cardio' : ''}">${esc(ex.muscle)}</span>` : ''}${ex.equipment ? `<span class="tag plain">${esc(ex.equipment)}</span>` : ''}${ex.bodyweight ? '<span class="tag plain">Kropsvægt</span>' : ''}${ex.user_id ? '<span class="tag plain">Egen øvelse</span>' : ''}</div>
+    ${inf ? `<p class="muted" style="margin:.2rem 0 0"><b style="color:var(--ink)">Muskler:</b> ${esc(inf.muscles)}</p>
+      <div class="section-label">Sådan gør du</div><ol class="steps">${inf.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+      <div class="section-label">Tips</div><ul class="tips">${inf.tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${ex.notes ? `<div class="section-label">Mine noter</div><div class="card pad" style="font-size:.92rem;line-height:1.45">${esc(ex.notes)}</div>` : ''}
+    ${!inf && !ex.notes ? '<p class="muted">Ingen forklaring til denne øvelse endnu. Du kan selv skrive noter, hvis det er din egen øvelse (Indstillinger → Mine øvelser).</p>' : ''}
+    <div class="section-label">Din historik</div>
+    <p class="muted" style="margin:0 0 .6rem">${hist.length ? `Lavet ${hist.length} gang${hist.length === 1 ? '' : 'e'} · sidst ${dayLabel(hist[0].session.started_at).toLowerCase()}${rec ? '<br>🏆 ' + rec : ''}` : 'Ikke lavet endnu.'}</p>
+    ${hist.length ? '<button class="btn secondary" data-hist type="button" style="width:100%">Se alle sæt</button>' : ''}
+    ${imgs.length ? '<p class="muted" style="font-size:.72rem;text-align:center;margin-top:1.4rem">Billeder: free-exercise-db (public domain)</p>' : ''}
+  `});
+  const h = s.q('[data-hist]'); if(h) h.onclick = () => openExerciseHistory(key, ex.name);
+}
 function cardioIcon(name){
   const n = name.toLowerCase();
   return /cykel|cykl|spinning/.test(n) ? '🚴' : /ro(maskine|ning)/.test(n) ? '🚣' : /svøm/.test(n) ? '🏊' : /gå/.test(n) ? '🚶' : /sjip/.test(n) ? '🪢' : /ski/.test(n) ? '⛷️' : '🏃';
@@ -473,14 +505,15 @@ function openPlanDetail(id){
     ${p.notes ? `<p class="muted" style="margin:0 0 .9rem">${esc(p.notes)}</p>` : ''}
     <div class="list" style="margin-bottom:1rem">${(p.items || []).map(i => {
       const best = bestFor(exKeyOf(i.exercise_id, i.name));
-      return `<div class="row" style="cursor:default"><span class="ic ${i.kind === 'cardio' ? 'cardio' : ''}">${i.kind === 'cardio' ? cardioIcon(i.name) : '🏋️'}</span><span class="t"><b>${esc(i.name)}</b><small>${i.kind === 'cardio'
+      return `<button class="row" data-info="${esc(i.exercise_id || i.name)}" type="button">${exThumb(i.name, i.kind)}<span class="t"><b>${esc(i.name)}</b><small>${i.kind === 'cardio'
         ? [i.duration_min ? fmt(i.duration_min, 0) + ' min' : '', i.distance_km ? fmt(i.distance_km) + ' km' : ''].filter(Boolean).join(' · ') || 'Fri'
         : `${i.sets || '?'} × ${i.reps || '?'}${i.weight ? ' @ ' + fmt(i.weight) + ' kg' : ''} · pause ${fmtClock(i.rest || state.settings.default_rest_sec)}`}${i.note ? ' · ' + esc(i.note) : ''}</small></span>
-        ${best.has && i.kind !== 'cardio' && best.weight ? `<span class="r">Max ${fmt(best.weight)} kg</span>` : ''}</div>`; }).join('') || '<div class="row muted">Ingen øvelser</div>'}</div>
+        ${best.has && i.kind !== 'cardio' && best.weight ? `<span class="r">Max ${fmt(best.weight)} kg</span>` : '<span class="chev">ⓘ</span>'}</button>`; }).join('') || '<div class="row muted">Ingen øvelser</div>'}</div>
     <p class="muted">${sess.length ? `Gennemført ${sess.length} gang${sess.length === 1 ? '' : 'e'} · sidst ${dayLabel(sess[0].started_at).toLowerCase()}` : 'Ikke gennemført endnu'}${(p.weekdays || []).length ? ' · ' + p.weekdays.map(d => WD[d-1]).join(', ') : ''}</p>
     <div class="btns" style="margin-top:1rem"><button class="btn secondary" data-a="edit" type="button">Redigér</button><button class="btn secondary" data-a="dup" type="button">Kopiér</button></div>
     <div class="btns"><button class="btn danger" data-a="del" type="button">Slet plan</button></div>
   `, foot: `<button class="btn ${planIsCardio(p) ? 'cardio' : ''}" data-a="start" type="button">▶ Start træning</button>`});
+  s.qa('[data-info]').forEach(b => b.onclick = () => openExerciseInfo(b.dataset.info));
   s.qa('[data-a]').forEach(b => b.onclick = async () => {
     const a = b.dataset.a;
     if(a === 'start'){ s.close(); startFromPlan(p); }
@@ -525,6 +558,7 @@ function openPlanEditor(plan){
   body.addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b) return;
     sync();
+    if(b.dataset.info) return openExerciseInfo(b.dataset.info);
     if(b.dataset.icon){ p.icon = b.dataset.icon; draw(); }
     else if(b.dataset.day){ const d = +b.dataset.day; p.weekdays = p.weekdays.includes(d) ? p.weekdays.filter(x => x !== d) : [...p.weekdays, d].sort(); draw(); }
     else if(b.hasAttribute('data-add')) pickExercises({multi: true, onPick: list => {
@@ -555,7 +589,7 @@ function openPlanEditor(plan){
 }
 function planItemHtml(it, i, n){
   const ctrl = `<button class="mini" type="button" data-mv="-1" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Flyt op">↑</button><button class="mini" type="button" data-mv="1" data-i="${i}" ${i === n-1 ? 'disabled' : ''} aria-label="Flyt ned">↓</button><button class="mini" type="button" data-rm="${i}" aria-label="Fjern">✕</button>`;
-  if(it.kind === 'cardio') return `<div class="pe-item"><div class="pe-top"><span>${cardioIcon(it.name)}</span><b>${esc(it.name)}</b>${ctrl}</div>
+  if(it.kind === 'cardio') return `<div class="pe-item"><div class="pe-top"><button class="thumb-btn" type="button" data-info="${esc(it.exercise_id || it.name)}" aria-label="Sådan gør du">${exThumb(it.name, 'cardio', 36)}</button><b>${esc(it.name)}</b>${ctrl}</div>
     <div class="pe-grid" style="grid-template-columns:1fr 1fr">
       <div><label>Minutter</label><input inputmode="decimal" data-i="${i}" data-f="duration_min" value="${inputNum(it.duration_min)}" placeholder="–"></div>
       <div><label>Distance km</label><input inputmode="decimal" data-i="${i}" data-f="distance_km" value="${inputNum(it.distance_km)}" placeholder="–"></div></div>
@@ -563,7 +597,7 @@ function planItemHtml(it, i, n){
   const rests = [0, 30, 45, 60, 90, 120, 150, 180, 240, 300];
   const r = it.rest ?? state.settings.default_rest_sec;
   if(!rests.includes(r)) rests.push(r);
-  return `<div class="pe-item"><div class="pe-top"><span>🏋️</span><b>${esc(it.name)}</b>${ctrl}</div>
+  return `<div class="pe-item"><div class="pe-top"><button class="thumb-btn" type="button" data-info="${esc(it.exercise_id || it.name)}" aria-label="Sådan gør du">${exThumb(it.name, 'strength', 36)}</button><b>${esc(it.name)}</b>${ctrl}</div>
     <div class="pe-grid">
       <div><label>Sæt</label><input inputmode="numeric" data-i="${i}" data-f="sets" value="${inputNum(it.sets)}" placeholder="3"></div>
       <div><label>Reps</label><input inputmode="numeric" data-i="${i}" data-f="reps" value="${inputNum(it.reps)}" placeholder="8"></div>
@@ -597,9 +631,10 @@ function pickExercises({multi = true, kind = null, title = 'Vælg øvelser', onP
     const order = [...MUSCLES, 'Andet', 'Senest brugt'];
     const html = [...groups.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([g, arr]) => `<div class="pick-head">${esc(g)}</div>` + arr.map(e => `
       <button class="row pick-row ${sel.has(e.id) ? 'sel' : ''}" data-ex="${e.id}" type="button" style="min-height:54px">
-        ${multi ? `<span class="box">${sel.has(e.id) ? '✓' : ''}</span>` : `<span class="ic ${e.kind === 'cardio' ? 'cardio' : ''}" style="width:36px;height:36px;font-size:1.1rem">${e.kind === 'cardio' ? cardioIcon(e.name) : '🏋️'}</span>`}
-        <span class="t"><b>${esc(e.name)}</b><small>${esc([e.equipment, e.user_id ? 'Egen' : ''].filter(Boolean).join(' · '))}</small></span>
-        ${(D.hist.get(e.id) || []).length ? `<span class="r">${D.hist.get(e.id).length}×</span>` : ''}
+        ${multi ? `<span class="box">${sel.has(e.id) ? '✓' : ''}</span>` : ''}
+        ${exThumb(e.name, e.kind, 44)}
+        <span class="t"><b>${esc(e.name)}</b><small>${esc([e.equipment, e.user_id ? 'Egen' : '', (D.hist.get(e.id) || []).length ? D.hist.get(e.id).length + '×' : ''].filter(Boolean).join(' · '))}</small></span>
+        <span class="info-btn" data-info="${e.id}" role="button" aria-label="Sådan gør du">ⓘ</span>
       </button>`).join('')).join('');
     s.q('#pxList').innerHTML = html ? `<div class="list">${html}</div>` : `<div class="empty" style="padding-top:1.5rem"><p>Ingen øvelser fundet.</p><button class="btn small" data-newq type="button">Opret "${esc(query)}"</button></div>`;
     if(multi){ const d = s.q('[data-done]'); d.disabled = !sel.size; d.textContent = sel.size ? `Tilføj (${sel.size})` : 'Tilføj'; }
@@ -610,6 +645,7 @@ function pickExercises({multi = true, kind = null, title = 'Vælg øvelser', onP
   s.body.addEventListener('click', e => {
     const c = e.target.closest('[data-chip]'); if(c){ filter = c.dataset.chip; query = ''; search.value = ''; draw(); return; }
     if(e.target.closest('[data-newq]')) return createNew(query);
+    const inf = e.target.closest('[data-info]'); if(inf){ e.stopPropagation(); return openExerciseInfo(inf.dataset.info); }
     const r = e.target.closest('[data-ex]'); if(!r) return;
     const ex = D.exById.get(r.dataset.ex);
     if(!multi){ s.close(); onPick([ex]); return; }
@@ -822,7 +858,7 @@ function exHtml(e, i){
     }).join('');
   }
   return `<div class="ex ${complete ? 'complete' : ''}" data-i="${i}">
-    <div class="ex-head"><div class="t"><b>${e.kind === 'cardio' ? cardioIcon(e.name) + ' ' : ''}${esc(e.name)}</b>${meta.length ? `<small>${esc(meta.join(' · '))}</small>` : ''}</div>
+    <div class="ex-head"><button class="thumb-btn" data-act="info" type="button" aria-label="Sådan gør du">${exThumb(e.name, e.kind, 46)}</button><div class="t" data-act="info"><b>${esc(e.name)}</b>${meta.length ? `<small>${esc(meta.join(' · '))}</small>` : ''}</div>
       <button class="mini" data-act="menu" type="button" aria-label="Flere valg">⋯</button></div>
     ${e.note ? `<div class="ex-note">📝 ${esc(e.note)}</div>` : ''}
     ${sug ? `<button class="suggest-chip" data-act="sug" data-w="${sug}" type="button">↑ Prøv ${fmt(sug)} kg i dag</button>` : ''}
@@ -884,6 +920,7 @@ wkBody.addEventListener('click', async e => {
     else { s.swAcc = parseDur(s.dur) || 0; s.sw = Date.now(); s.done = false; keepAwake(); }
   }
   else if(act === 'menu') return openExerciseMenu(i);
+  else if(act === 'info') return openExerciseInfo(ent.exercise_id ? (D.exById.get(ent.exercise_id) || {id: ent.exercise_id, name: ent.name, kind: ent.kind}) : {name: ent.name, kind: ent.kind, muscle: ent.muscle, equipment: ent.equipment});
   saveActive(); renderWorkout();
 });
 function toggleSet(i, j){
@@ -938,6 +975,7 @@ function openExerciseMenu(i){
       <button class="row" data-m="up" type="button" ${i === 0 ? 'disabled' : ''}><span class="ic">↑</span><span class="t"><b>Flyt op</b></span></button>
       <button class="row" data-m="down" type="button" ${i === a.ex.length - 1 ? 'disabled' : ''}><span class="ic">↓</span><span class="t"><b>Flyt ned</b></span></button>
       <button class="row" data-m="swap" type="button"><span class="ic">🔄</span><span class="t"><b>Erstat øvelse</b><small>Fx hvis maskinen er optaget</small></span></button>
+      <button class="row" data-m="info" type="button"><span class="ic">ℹ️</span><span class="t"><b>Sådan gør du</b><small>Forklaring og billeder</small></span></button>
       <button class="row" data-m="history" type="button"><span class="ic">📈</span><span class="t"><b>Se historik</b></span></button>
       <button class="row" data-m="remove" type="button"><span class="ic" style="background:color-mix(in srgb, var(--urgent) 15%, transparent)">🗑️</span><span class="t"><b style="color:var(--urgent)">Fjern fra træningen</b></span></button>
     </div>`, foot: `<button class="btn" data-ok type="button">Færdig</button>`});
@@ -948,6 +986,7 @@ function openExerciseMenu(i){
     if(m === 'up' || m === 'down'){ const j = i + (m === 'up' ? -1 : 1); [a.ex[i], a.ex[j]] = [a.ex[j], a.ex[i]]; }
     else if(m === 'remove'){ if(ent.sets.some(x => x.done) && !await confirmSheet('Fjern øvelse?', `Du har logget sæt i ${ent.name}. De slettes.`, 'Fjern', true)) return; a.ex.splice(i, 1); }
     else if(m === 'swap'){ s.close(); pickExercises({multi: false, kind: ent.kind, title: 'Erstat med', onPick: ([ex]) => { const n = makeEntry(ex, {sets: ent.sets.filter(x => x.type !== 'warmup').length, reps: ent.target.reps, rest: ent.rest}); a.ex[i] = n; saveActive(); renderWorkout(); }}); return; }
+    else if(m === 'info'){ s.close(); openExerciseInfo(D.exById.get(ent.exercise_id) || {name: ent.name, kind: ent.kind, muscle: ent.muscle, equipment: ent.equipment}); return; }
     else if(m === 'history'){ s.close(); openExerciseHistory(exKeyOf(ent.exercise_id, ent.name), ent.name); return; }
     saveActive(); renderWorkout(); s.close();
   });
