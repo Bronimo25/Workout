@@ -26,25 +26,22 @@
 <div class="auth hidden" id="auth">
   <div class="auth-card" id="loginCard">
     <img class="auth-logo" src="icons/icon-192.png" alt="">
-    <h2>Træning</h2>
-    <p class="lead">Planer, styrke og cardio. Log ind med samme konto som Budgetoverblik og Indkøb.</p>
-    <div class="field"><label for="authEmail">E-mail</label><input type="email" id="authEmail" autocomplete="username" inputmode="email"></div>
-    <div class="field"><label for="authPassword">Adgangskode</label><input type="password" id="authPassword" autocomplete="current-password"></div>
+    <h1>Træning</h1>
+    <p>Planer, styrke og cardio. Log ind med samme konto som budget, indkøb og cyklus. Første gang? Skriv din e-mail og en ny adgangskode og tryk "Opret konto".</p>
+    <input class="auth-input" id="authEmail" type="email" placeholder="E-mail" autocomplete="username" inputmode="email" aria-label="E-mail">
+    <input class="auth-input" id="authPassword" type="password" placeholder="Adgangskode" autocomplete="current-password" aria-label="Adgangskode">
+    <button class="btn auth-btn" id="authLoginBtn" type="button">Log ind</button>
+    <div class="auth-links"><button class="link-btn" id="authForgotBtn" type="button">Glemt adgangskode?</button><button class="link-btn" id="authSignupBtn" type="button">Opret konto</button></div>
     <div class="err" id="authError"></div>
-    <div class="btns">
-      <button class="btn secondary" id="authSignupBtn" type="button">Opret konto</button>
-      <button class="btn" id="authLoginBtn" type="button">Log ind</button>
-    </div>
-    <div class="forgot"><button class="link-btn" id="authForgotBtn" type="button">Glemt adgangskode?</button></div>
   </div>
   <div class="auth-card hidden" id="recoveryCard">
     <img class="auth-logo" src="icons/icon-192.png" alt="">
-    <h2>Ny adgangskode</h2>
-    <p class="lead">Vælg en ny adgangskode. Den gælder også i Budgetoverblik og Indkøb.</p>
-    <div class="field"><label for="newPassword">Ny adgangskode</label><input type="password" id="newPassword" autocomplete="new-password" minlength="6"></div>
-    <div class="field"><label for="newPassword2">Gentag adgangskode</label><input type="password" id="newPassword2" autocomplete="new-password"></div>
+    <h1>Ny adgangskode</h1>
+    <p>Vælg en ny adgangskode. Den gælder også i budget, indkøb og cyklus.</p>
+    <input class="auth-input" id="newPassword" type="password" placeholder="Ny adgangskode" autocomplete="new-password" minlength="6" aria-label="Ny adgangskode">
+    <input class="auth-input" id="newPassword2" type="password" placeholder="Gentag adgangskode" autocomplete="new-password" aria-label="Gentag adgangskode">
+    <button class="btn auth-btn" id="recoverySaveBtn" type="button">Gem ny adgangskode</button>
     <div class="err" id="recoveryError"></div>
-    <div class="btns"><button class="btn" id="recoverySaveBtn" type="button">Gem ny adgangskode</button></div>
   </div>
 </div>
 
