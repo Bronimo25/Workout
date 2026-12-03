@@ -214,12 +214,13 @@ function openSheet({title, body = '', foot = '', full = false, onClose, head = '
   const scrim = document.createElement('div'); scrim.className = 'scrim'; scrim.style.zIndex = z;
   const el = document.createElement('div'); el.className = 'sheet' + (full ? ' full' : ''); el.style.zIndex = z + 1;
   el.setAttribute('role', 'dialog');
-  el.innerHTML = `<div class="sheet-grip"></div><div class="sheet-head"><h3>${esc(title)}</h3>${head}<button class="icon-btn" data-close type="button" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><div class="sheet-body">${body}</div>${foot ? `<div class="sheet-foot">${foot}</div>` : ''}`;
+  el.innerHTML = `<div class="sheet-grip"></div><div class="sheet-head"><h3>${esc(title)}</h3><span class="sheet-saved">✓ Gemt</span>${head}<button class="icon-btn" data-close type="button" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><div class="sheet-body">${body}</div>${foot ? `<div class="sheet-foot">${foot}</div>` : ''}`;
   document.body.append(scrim, el);
   requestAnimationFrame(() => { scrim.classList.add('show'); el.classList.add('show'); });
   const s = {
     el, body: el.querySelector('.sheet-body'), foot: el.querySelector('.sheet-foot'), closed: false,
     q: sel => el.querySelector(sel), qa: sel => el.querySelectorAll(sel),
+    saved(){ const b = el.querySelector('.sheet-saved'); b.classList.add('show'); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('show'), 1300); },
     close(){
       if(s.closed) return; s.closed = true;
       const i = sheets.indexOf(s); if(i >= 0) sheets.splice(i, 1);
@@ -522,6 +523,31 @@ function planFromTemplate(t){
   }
   return {id: null, name: t.name, icon: t.icon, notes: t.notes || '', items, weekdays: []};
 }
+/* ---------- Slet (bruges både fra detalje-visning og redigering) ---------- */
+async function deletePlan(p){
+  if(!await confirmSheet('Slet plan?', `"${p.name}" slettes. Dine gennemførte træninger bevares i historikken.`, 'Slet', true)) return false;
+  if(!await db(sb.from('workout_plans').delete().eq('id', p.id))) return false;
+  state.plans = state.plans.filter(x => x.id !== p.id); saveCache(); derive(); render(); showToast('Planen er slettet');
+  return true;
+}
+async function deleteSession(id){
+  const s = D.sessionById.get(id); if(!s) return false;
+  if(!await confirmSheet('Slet træning?', `"${s.name}" fra ${dayLabel(s.started_at).toLowerCase()} og alle dens sæt slettes permanent.`, 'Slet', true)) return false;
+  const qi = state.queue.findIndex(q => q.session.id === id);
+  if(qi >= 0){ state.queue.splice(qi, 1); ls.set('traening-queue', state.queue); }
+  else if(!await db(sb.from('workout_sessions').delete().eq('id', id))) return false;
+  state.sessions = state.sessions.filter(x => x.id !== id); state.sets = state.sets.filter(x => x.session_id !== id);
+  saveCache(); derive(); render(); showToast('Træningen er slettet');
+  return true;
+}
+async function deleteOwnExercise(id){
+  const used = (D.hist.get(id) || []).length;
+  if(!await confirmSheet('Slet øvelse?', used ? 'Dine loggede sæt bevares i historikken under øvelsens navn.' : 'Øvelsen slettes.', 'Slet', true)) return false;
+  if(!await db(sb.from('workout_exercises').delete().eq('id', id))) return false;
+  state.exercises = state.exercises.filter(x => x.id !== id); state.sets.forEach(x => { if(x.exercise_id === id) x.exercise_id = null; }); saveCache(); derive();
+  return true;
+}
+
 function openPlanDetail(id){
   const p = state.plans.find(x => x.id === id); if(!p) return;
   const sess = D.sessions.filter(s => s.plan_id === id);
@@ -543,10 +569,7 @@ function openPlanDetail(id){
     if(a === 'start'){ s.close(); startFromPlan(p); }
     else if(a === 'edit'){ s.close(); openPlanEditor(JSON.parse(JSON.stringify(p))); }
     else if(a === 'dup'){ s.close(); const c = JSON.parse(JSON.stringify(p)); c.id = null; c.name += ' (kopi)'; openPlanEditor(c); }
-    else if(a === 'del'){
-      if(!await confirmSheet('Slet plan?', `"${p.name}" slettes. Dine gennemførte træninger bevares i historikken.`, 'Slet', true)) return;
-      if(await db(sb.from('workout_plans').delete().eq('id', p.id))){ state.plans = state.plans.filter(x => x.id !== p.id); saveCache(); derive(); render(); s.close(); showToast('Planen er slettet'); }
-    }
+    else if(a === 'del'){ if(await deletePlan(p)) s.close(); }
   });
 }
 
@@ -554,8 +577,11 @@ function openPlanDetail(id){
 function openPlanEditor(plan){
   const p = plan || {id: null, name: '', icon: '💪', notes: '', items: [], weekdays: []};
   p.items = p.items || []; p.weekdays = p.weekdays || [];
-  const s = openSheet({title: p.id ? 'Redigér plan' : 'Ny plan', full: true, body: '<div id="peBody"></div>',
-    foot: `<button class="btn" data-save type="button">Gem plan</button>`});
+  const isEdit = !!p.id;
+  let persist = null; // eksisterende plan gemmes automatisk (sættes nedenfor)
+  const s = openSheet({title: isEdit ? 'Redigér plan' : 'Ny plan', full: true, body: '<div id="peBody"></div>',
+    foot: isEdit ? `<button class="btn danger" data-del type="button">Slet plan</button>` : `<button class="btn" data-save type="button">Gem plan</button>`,
+    onClose: () => persist && persist()});
   const body = s.q('#peBody');
   const draw = () => {
     body.innerHTML = `
@@ -569,22 +595,45 @@ function openPlanEditor(plan){
     `;
   };
   const sync = () => { const n = s.q('#peName'); if(n) p.name = n.value; const t = s.q('#peNotes'); if(t) p.notes = t.value; };
+  let timer = null, deleted = false;
+  const schedule = () => { if(!isEdit) return; clearTimeout(timer); timer = setTimeout(() => persist(), 800); };
+  const buildRow = () => {
+    const orig = state.plans.find(x => x.id === p.id) || {};
+    const kinds = new Set(p.items.map(i => i.kind));
+    return {id: p.id || uuid(), name: p.name.trim() || orig.name || '', icon: p.icon, notes: p.notes.trim(), items: p.items, weekdays: p.weekdays,
+      focus: kinds.size === 1 ? [...kinds][0] : 'mix',
+      position: p.id ? orig.position ?? 0 : (Math.max(-1, ...state.plans.map(x => x.position)) + 1)};
+  };
+  let lastSaved = isEdit ? JSON.stringify(buildRow()) : null;
+  if(isEdit) persist = async () => {
+    clearTimeout(timer);
+    if(deleted) return;
+    sync();
+    const row = buildRow(), json = JSON.stringify(row);
+    if(json === lastSaved || !row.name) return;
+    lastSaved = json;
+    const saved = await db(sb.from('workout_plans').upsert(row).select().single());
+    if(!saved) return;
+    state.plans = state.plans.filter(x => x.id !== saved.id).concat([saved]);
+    saveCache(); derive(); render(); if(!s.closed) s.saved();
+  };
   draw();
   body.addEventListener('input', e => {
     const el = e.target, i = el.dataset.i;
+    schedule();
     if(i == null) return sync();
     const it = p.items[+i], f = el.dataset.f;
     if(f === 'note') it.note = el.value;
     else if(f === 'rest') it.rest = int(el.value);
     else it[f] = num(el.value);
   });
-  body.addEventListener('change', e => { const el = e.target; if(el.dataset.f === 'rest') p.items[+el.dataset.i].rest = int(el.value); });
+  body.addEventListener('change', e => { const el = e.target; if(el.dataset.f === 'rest') p.items[+el.dataset.i].rest = int(el.value); schedule(); });
   body.addEventListener('click', e => {
     const b = e.target.closest('button'); if(!b) return;
     sync();
     if(b.dataset.info) return openExerciseInfo(b.dataset.info);
-    if(b.dataset.icon){ p.icon = b.dataset.icon; draw(); }
-    else if(b.dataset.day){ const d = +b.dataset.day; p.weekdays = p.weekdays.includes(d) ? p.weekdays.filter(x => x !== d) : [...p.weekdays, d].sort(); draw(); }
+    if(b.dataset.icon){ p.icon = b.dataset.icon; draw(); schedule(); }
+    else if(b.dataset.day){ const d = +b.dataset.day; p.weekdays = p.weekdays.includes(d) ? p.weekdays.filter(x => x !== d) : [...p.weekdays, d].sort(); draw(); schedule(); }
     else if(b.hasAttribute('data-add')) pickExercises({multi: true, onPick: list => {
       for(const ex of list){
         const last = lastFor(exKeyOf(ex.id, ex.name));
@@ -593,11 +642,15 @@ function openPlanEditor(plan){
           ? {exercise_id: ex.id, name: ex.name, kind: 'cardio', duration_min: work[0] && work[0].duration_sec ? Math.round(work[0].duration_sec/60) : 30, distance_km: work[0] ? num(work[0].distance_km) : null, note: ''}
           : {exercise_id: ex.id, name: ex.name, kind: 'strength', sets: work.length || 3, reps: work[0] ? work[0].reps : (ex.bodyweight ? 10 : 8), weight: work.length ? Math.max(...work.map(x => Number(x.weight_kg) || 0)) || null : null, rest: state.settings.default_rest_sec, note: ''});
       }
-      draw();
+      draw(); schedule();
     }});
-    else if(b.dataset.mv){ const i = +b.dataset.i, j = i + (+b.dataset.mv); if(j < 0 || j >= p.items.length) return; [p.items[i], p.items[j]] = [p.items[j], p.items[i]]; draw(); }
-    else if(b.dataset.rm != null){ p.items.splice(+b.dataset.rm, 1); draw(); }
+    else if(b.dataset.mv){ const i = +b.dataset.i, j = i + (+b.dataset.mv); if(j < 0 || j >= p.items.length) return; [p.items[i], p.items[j]] = [p.items[j], p.items[i]]; draw(); schedule(); }
+    else if(b.dataset.rm != null){ p.items.splice(+b.dataset.rm, 1); draw(); schedule(); }
   });
+  if(isEdit){
+    s.q('[data-del]').onclick = async () => { const orig = state.plans.find(x => x.id === p.id); if(orig && await deletePlan(orig)){ deleted = true; clearTimeout(timer); s.close(); } };
+    return;
+  }
   s.q('[data-save]').onclick = async () => {
     sync();
     const name = p.name.trim(); if(!name){ showToast('Giv planen et navn'); s.q('#peName').focus(); return; }
@@ -690,7 +743,9 @@ function pickExercises({multi = true, kind = null, title = 'Vælg øvelser', onP
 function openExerciseEditor(ex, onSaved){
   const e = Object.assign({id: null, name: '', kind: 'strength', muscle: '', equipment: '', bodyweight: false, notes: ''}, ex);
   if(!e.muscle) e.muscle = e.kind === 'cardio' ? 'Kondition' : 'Bryst';
-  const s = openSheet({title: e.id ? 'Redigér øvelse' : 'Ny øvelse', body: `
+  const isEdit = !!e.id;
+  let persist = null, savedOnce = null;
+  const s = openSheet({title: isEdit ? 'Redigér øvelse' : 'Ny øvelse', onClose: async () => { if(persist) await persist(); if(savedOnce && onSaved) onSaved(savedOnce); }, body: `
     <div class="field"><label>Navn</label><input id="exName" value="${esc(e.name)}" maxlength="60" placeholder="Fx Pec deck" autocomplete="off"></div>
     <div class="seg" id="exKind"><button type="button" data-k="strength" class="${e.kind === 'strength' ? 'on' : ''}">🏋️ Styrke</button><button type="button" data-k="cardio" class="${e.kind === 'cardio' ? 'on' : ''}">🏃 Cardio</button></div>
     <div class="two"><div class="field"><label>Muskelgruppe</label><select id="exMuscle">${MUSCLES.map(m => `<option ${m === e.muscle ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
@@ -698,12 +753,33 @@ function openExerciseEditor(ex, onSaved){
     <datalist id="equipList">${['Vægtstang','Håndvægte','Maskine','Kabel','Kettlebell','Kropsvægt','Medicinbold','Elastik','Løb','Cykel','Romaskine','Svømning'].map(x => `<option value="${x}">`).join('')}</datalist>
     <label class="toggle-row"><span>Kropsvægtsøvelse<small>Vægt er valgfri (ekstra kg)</small></span><span class="switch"><input type="checkbox" id="exBw" ${e.bodyweight ? 'checked' : ''}><span></span></span></label>
     <div class="field"><label>Noter</label><textarea id="exNotes" placeholder="Fx sædehøjde 4, greb …">${esc(e.notes)}</textarea></div>
-  `, foot: `<button class="btn" data-save type="button">Gem øvelse</button>`});
+  `, foot: isEdit ? (e.user_id ? `<button class="btn danger" data-del type="button">Slet øvelse</button>` : '') : `<button class="btn" data-save type="button">Gem øvelse</button>`});
+  const buildRow = () => ({id: e.id || uuid(), name: s.q('#exName').value.trim(), kind: e.kind, muscle: s.q('#exMuscle').value, equipment: s.q('#exEquip').value.trim(), bodyweight: s.q('#exBw').checked, notes: s.q('#exNotes').value.trim()});
+  let timer = null, deleted = false, lastSaved = isEdit ? JSON.stringify(buildRow()) : null;
+  const schedule = () => { if(!isEdit) return; clearTimeout(timer); timer = setTimeout(() => persist(), 800); };
+  if(isEdit){
+    persist = async () => {
+      clearTimeout(timer);
+      if(deleted) return;
+      const row = buildRow(); if(!row.name) row.name = e.name;
+      const json = JSON.stringify(row); if(json === lastSaved) return;
+      lastSaved = json;
+      const saved = await db(sb.from('workout_exercises').upsert(row).select().single());
+      if(!saved) return;
+      state.exercises = state.exercises.filter(x => x.id !== saved.id).concat([saved]);
+      saveCache(); derive(); savedOnce = saved; if(!s.closed) s.saved();
+    };
+    s.body.addEventListener('input', schedule);
+    s.body.addEventListener('change', schedule);
+    if(s.q('[data-del]')) s.q('[data-del]').onclick = async () => { if(await deleteOwnExercise(e.id)){ deleted = true; savedOnce = null; clearTimeout(timer); s.close(); } };
+  }
   s.qa('#exKind button').forEach(b => b.onclick = () => {
     e.kind = b.dataset.k; s.qa('#exKind button').forEach(x => x.classList.toggle('on', x === b));
     if(e.kind === 'cardio') s.q('#exMuscle').value = 'Kondition';
+    schedule();
   });
   setTimeout(() => !e.name && s.q('#exName').focus(), 300);
+  if(isEdit) return;
   s.q('[data-save]').onclick = async () => {
     const name = s.q('#exName').value.trim(); if(!name){ showToast('Skriv et navn'); return; }
     const row = {id: e.id || uuid(), name, kind: e.kind, muscle: s.q('#exMuscle').value, equipment: s.q('#exEquip').value.trim(), bodyweight: s.q('#exBw').checked, notes: s.q('#exNotes').value.trim()};
@@ -1007,9 +1083,10 @@ function openExerciseMenu(i){
       <button class="row" data-m="info" type="button"><span class="ic">ℹ️</span><span class="t"><b>Sådan gør du</b><small>Forklaring og billeder</small></span></button>
       <button class="row" data-m="history" type="button"><span class="ic">📈</span><span class="t"><b>Se historik</b></span></button>
       <button class="row" data-m="remove" type="button"><span class="ic" style="background:color-mix(in srgb, var(--urgent) 15%, transparent)">🗑️</span><span class="t"><b style="color:var(--urgent)">Fjern fra træningen</b></span></button>
-    </div>`, foot: `<button class="btn" data-ok type="button">Færdig</button>`});
-  const apply = () => { ent.note = s.q('#emNote').value.trim(); const r = s.q('#emRest'); if(r) ent.rest = +r.value; saveActive(); renderWorkout(); };
-  s.q('[data-ok]').onclick = () => { apply(); s.close(); };
+    </div>`, onClose: () => apply()});
+  const apply = () => { const n = s.q('#emNote'); if(!n) return; const note = n.value.trim(), r = s.q('#emRest'), rest = r ? +r.value : ent.rest; if(note === ent.note && rest === ent.rest) return; ent.note = note; ent.rest = rest; saveActive(); renderWorkout(); if(!s.closed) s.saved(); };
+  s.q('#emNote').addEventListener('change', apply);
+  if(s.q('#emRest')) s.q('#emRest').addEventListener('change', apply);
   s.qa('[data-m]').forEach(b => b.onclick = async () => {
     const m = b.dataset.m; apply();
     if(m === 'up' || m === 'down'){ const j = i + (m === 'up' ? -1 : 1); [a.ex[i], a.ex[j]] = [a.ex[j], a.ex[i]]; }
@@ -1283,38 +1360,45 @@ function openSessionDetail(id, fresh = false){
     else if(a === 'repeat'){ sh.close(); repeatSession(id); }
     else if(a === 'plan'){ sh.close(); openPlanEditor({id: null, name: s.name, icon: s.icon || '💪', notes: '', weekdays: [], items: itemsFromSession(id).map(x => x.item)}); }
     else if(a === 'edit'){ sh.close(); openSessionEdit(id); }
-    else if(a === 'del'){
-      if(!await confirmSheet('Slet træning?', `"${s.name}" fra ${dayLabel(s.started_at).toLowerCase()} og alle dens sæt slettes permanent.`, 'Slet', true)) return;
-      const qi = state.queue.findIndex(q => q.session.id === id);
-      if(qi >= 0){ state.queue.splice(qi, 1); ls.set('traening-queue', state.queue); }
-      else if(!await db(sb.from('workout_sessions').delete().eq('id', id))) return;
-      state.sessions = state.sessions.filter(x => x.id !== id); state.sets = state.sets.filter(x => x.session_id !== id);
-      saveCache(); derive(); render(); sh.close(); showToast('Træningen er slettet');
-    }
+    else if(a === 'del'){ if(await deleteSession(id)) sh.close(); }
   });
 }
 function openSessionEdit(id){
   const s = D.sessionById.get(id); if(!s) return;
   const startLocal = new Date(new Date(s.started_at).getTime() - new Date().getTimezoneOffset()*60000).toISOString().slice(0, 16);
-  let rpe = s.rpe, energy = s.energy;
-  const sh = openSheet({title: 'Redigér træning', body: `
+  let rpe = s.rpe, energy = s.energy, persist = null;
+  const sh = openSheet({title: 'Redigér træning', onClose: () => persist && persist(), body: `
     <div class="field"><label>Navn</label><input id="seName" value="${esc(s.name)}" maxlength="60"></div>
     <div class="two"><div class="field"><label>Start</label><input type="datetime-local" id="seStart" value="${startLocal}"></div>
     <div class="field"><label>Varighed (min)</label><input inputmode="numeric" id="seDur" value="${Math.round((s.duration_sec||0)/60)}"></div></div>
     <div class="section-label">RPE</div><div class="scale" id="seRpe">${[1,2,3,4,5,6,7,8,9,10].map(n => `<button type="button" data-v="${n}" class="${n === rpe ? 'on' : ''}">${n}</button>`).join('')}</div>
     <div class="section-label">Dagsform</div><div class="scale five" id="seEnergy">${ENERGY.map((x, k) => `<button type="button" data-v="${k+1}" class="${k+1 === energy ? 'on' : ''}">${x}</button>`).join('')}</div>
     <div class="field" style="margin-top:1rem"><label>Noter</label><textarea id="seNotes">${esc(s.notes)}</textarea></div>
-  `, foot: `<button class="btn" data-save type="button">Gem</button>`});
-  const pick = (sel, set) => sh.q(sel).addEventListener('click', e => { const b = e.target.closest('[data-v]'); if(!b) return; sh.qa(sel + ' button').forEach(x => x.classList.toggle('on', x === b)); set(+b.dataset.v); });
-  pick('#seRpe', v => rpe = v); pick('#seEnergy', v => energy = v);
-  sh.q('[data-save]').onclick = async () => {
+  `, foot: `<button class="btn danger" data-del type="button">Slet træning</button>`});
+  // Gemmes automatisk mens man retter og når arket lukkes
+  let timer = null, deleted = false;
+  const buildPatch = () => {
     const start = new Date(sh.q('#seStart').value || s.started_at), dur = (int(sh.q('#seDur').value) || 0) * 60;
-    const patch = {name: sh.q('#seName').value.trim() || s.name, started_at: start.toISOString(), ended_at: new Date(start.getTime() + dur*1000).toISOString(), duration_sec: dur, rpe, energy, notes: sh.q('#seNotes').value.trim()};
+    return {name: sh.q('#seName').value.trim() || s.name, started_at: start.toISOString(), ended_at: new Date(start.getTime() + dur*1000).toISOString(), duration_sec: dur, rpe, energy, notes: sh.q('#seNotes').value.trim()};
+  };
+  let lastSaved = JSON.stringify(buildPatch());
+  persist = async () => {
+    clearTimeout(timer);
+    if(deleted) return;
+    const patch = buildPatch(), json = JSON.stringify(patch);
+    if(json === lastSaved) return;
+    lastSaved = json;
     const q = state.queue.find(x => x.session.id === id);
     if(q){ Object.assign(q.session, patch); ls.set('traening-queue', state.queue); }
     else { const r = await db(sb.from('workout_sessions').update(patch).eq('id', id).select().single()); if(!r) return; state.sessions = state.sessions.map(x => x.id === id ? r : x); }
-    saveCache(); derive(); render(); sh.close(); showToast('Gemt');
+    saveCache(); derive(); render(); if(!sh.closed) sh.saved();
   };
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(() => persist(), 800); };
+  const pick = (sel, set) => sh.q(sel).addEventListener('click', e => { const b = e.target.closest('[data-v]'); if(!b) return; sh.qa(sel + ' button').forEach(x => x.classList.toggle('on', x === b)); set(+b.dataset.v); persist(); });
+  pick('#seRpe', v => rpe = v); pick('#seEnergy', v => energy = v);
+  sh.body.addEventListener('input', schedule);
+  sh.body.addEventListener('change', schedule);
+  sh.q('[data-del]').onclick = async () => { if(await deleteSession(id)){ deleted = true; clearTimeout(timer); sh.close(); } };
 }
 
 /* =========================================================
@@ -1553,7 +1637,7 @@ function openHiddenExercises(){
     <p class="muted" style="margin:0 0 .8rem">Slå fra for de øvelser, du ikke vil se, når du vælger øvelser. De forsvinder ikke — du kan stadig søge dem frem, og din historik bevares.</p>
     <input class="search" id="hxSearch" placeholder="Søg øvelse …" type="search" autocomplete="off">
     <div id="hxList" style="margin-top:.8rem"></div>`,
-    foot: `<button class="btn secondary" data-all type="button">Vis alle</button><button class="btn" data-done type="button">Færdig</button>`,
+    foot: `<button class="btn secondary" data-all type="button">Vis alle</button>`,
     onClose: () => { if([...set].sort().join() !== start) saveSettingsPatch({hidden_exercises: [...set]}); }});
   const draw = () => {
     const q = query.toLowerCase().trim();
@@ -1570,7 +1654,7 @@ function openHiddenExercises(){
   s.q('#hxSearch').addEventListener('input', e => { query = e.target.value; draw(); });
   s.body.addEventListener('change', e => { const id = e.target.dataset.hx; if(!id) return; e.target.checked ? set.delete(id) : set.add(id); const y = s.body.scrollTop; draw(); s.body.scrollTop = y; });
   s.q('[data-all]').onclick = () => { set.clear(); draw(); };
-  s.q('[data-done]').onclick = () => s.close();
+
 }
 
 /* ---------- Notifikationer (push) ---------- */
@@ -1691,10 +1775,8 @@ function openOwnExercise(id, parent){
   const s = openSheet({title: e.name, body: `<p class="muted">${used ? `Brugt i ${used} træning${used === 1 ? '' : 'er'}.` : 'Ikke brugt endnu.'}</p>
     <div class="btns"><button class="btn secondary" data-edit type="button">Redigér</button><button class="btn danger" data-del type="button">Slet</button></div>`});
   s.q('[data-edit]').onclick = () => { s.close(); parent.close(); openExerciseEditor(e, () => { showToast('Gemt'); openSettings(); }); };
-  s.q('[data-del]').onclick = async () => {
-    if(!await confirmSheet('Slet øvelse?', used ? 'Dine loggede sæt bevares i historikken under øvelsens navn.' : 'Øvelsen slettes.', 'Slet', true)) return;
-    if(await db(sb.from('workout_exercises').delete().eq('id', id))){ state.exercises = state.exercises.filter(x => x.id !== id); state.sets.forEach(x => { if(x.exercise_id === id) x.exercise_id = null; }); saveCache(); derive(); s.close(); parent.close(); openSettings(); }
-  };
+  s.q('[data-del]').onclick = async () => { if(await deleteOwnExercise(id)){ s.close(); parent.close(); openSettings(); } };
+
 }
 
 /* =========================================================
