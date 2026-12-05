@@ -1864,6 +1864,10 @@ if(!window.supabase || typeof window.supabase.createClient !== 'function'){
   });
 }
 
+// Ingen zoom i appen: Safari ignorerer user-scalable=no, så knib-zoom stoppes her
+['gesturestart', 'gesturechange'].forEach(ev => document.addEventListener(ev, e => e.preventDefault(), {passive: false}));
+document.addEventListener('touchmove', e => { if(e.touches.length > 1) e.preventDefault(); }, {passive: false});
+
 if('serviceWorker' in navigator){
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(err => console.error('Service worker fejlede:', err)));
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'traening-v6';
+const CACHE_NAME = 'traening-v7';
 const SHELL_FILES = [
   './',
   './index.html',
