@@ -1535,18 +1535,20 @@ function viewCardioProgress(stats){
 }
 function viewBody(){
   const pts = state.body.filter(b => b.weight_kg).map(b => ({x: new Date(b.measured_on), y: Number(b.weight_kg)})).sort((a, b) => a.x - b.x);
-  if(!state.body.length) return `<div class="empty"><div class="big">⚖️</div><h2>Følg din kropsvægt</h2><p>Registrér vægt, taljemål og hvilepuls — så ser du udviklingen over tid.</p><button class="btn" style="max-width:260px" data-addbody type="button">Registrér nu</button></div>`;
+  if(!state.body.length) return `<div class="empty"><div class="big">⚖️</div><h2>Følg din kropsvægt</h2><p>Registrér vægt, fedtprocent, taljemål og hvilepuls — så ser du udviklingen over tid.</p><button class="btn" style="max-width:260px" data-addbody type="button">Registrér nu</button></div>`;
   const last = pts[pts.length - 1];
   const ago = pts.filter(p => p.x <= new Date(Date.now() - 28*DAY)).pop();
   const diff = last && ago ? last.y - ago.y : null;
-  const waist = state.body.find(b => b.waist_cm), hr = state.body.find(b => b.resting_hr);
+  const waist = state.body.find(b => b.waist_cm), hr = state.body.find(b => b.resting_hr), fat = state.body.find(b => b.body_fat_pct);
+  const fatPts = state.body.filter(b => b.body_fat_pct).map(b => ({x: new Date(b.measured_on), y: Number(b.body_fat_pct)})).sort((a, b) => a.x - b.x);
   return `
     <div class="stats" style="margin-top:0;margin-bottom:.8rem"><div class="stat"><div class="sl">Vægt</div><div class="sv">${last ? fmt(last.y) + '<small>kg</small>' : '–'}</div></div>
       <div class="stat"><div class="sl">4 uger</div><div class="sv">${diff == null ? '–' : (diff > 0 ? '+' : '') + fmt(diff) + '<small>kg</small>'}</div></div>
-      <div class="stat"><div class="sl">${hr ? 'Hvilepuls' : 'Talje'}</div><div class="sv">${hr ? hr.resting_hr + '<small>bpm</small>' : waist ? fmt(waist.waist_cm) + '<small>cm</small>' : '–'}</div></div></div>
+      <div class="stat"><div class="sl">${fat ? 'Fedt' : hr ? 'Hvilepuls' : 'Talje'}</div><div class="sv">${fat ? fmt(fat.body_fat_pct) + '<small>%</small>' : hr ? hr.resting_hr + '<small>bpm</small>' : waist ? fmt(waist.waist_cm) + '<small>cm</small>' : '–'}</div></div></div>
     <div class="card chart-card"><div class="chart-title"><b>Kropsvægt</b><span>${pts.length} målinger</span></div>${lineChart(pts, {color: 'var(--positive)', fmtY: v => fmt(v, 1)})}</div>
+    ${fatPts.length > 1 ? `<div style="height:.8rem"></div><div class="card chart-card"><div class="chart-title"><b>Fedtprocent</b><span>${fmt(fatPts[fatPts.length-1].y)} %</span></div>${lineChart(fatPts, {color: 'var(--cardio)', fmtY: v => fmt(v, 1)})}</div>` : ''}
     <button class="add-dashed" data-addbody type="button" style="margin-top:.8rem">+ Registrér måling</button>
-    <div class="list">${state.body.slice(0, 30).map(b => `<div class="row" style="cursor:default;min-height:52px"><span class="t"><b>${dayLabel(b.measured_on)}</b><small>${[b.weight_kg ? fmt(b.weight_kg) + ' kg' : '', b.waist_cm ? 'talje ' + fmt(b.waist_cm) + ' cm' : '', b.resting_hr ? 'hvilepuls ' + b.resting_hr : '', esc(b.note)].filter(Boolean).join(' · ')}</small></span><button class="icon-btn" data-delbody="${b.id}" type="button" aria-label="Slet" style="width:36px;height:36px;border:none;background:none;color:var(--muted)">✕</button></div>`).join('')}</div>`;
+    <div class="list">${state.body.slice(0, 30).map(b => `<div class="row" style="cursor:default;min-height:52px"><span class="t"><b>${dayLabel(b.measured_on)}</b><small>${[b.weight_kg ? fmt(b.weight_kg) + ' kg' : '', b.body_fat_pct ? 'fedt ' + fmt(b.body_fat_pct) + ' %' : '', b.waist_cm ? 'talje ' + fmt(b.waist_cm) + ' cm' : '', b.resting_hr ? 'hvilepuls ' + b.resting_hr : '', esc(b.note)].filter(Boolean).join(' · ')}</small></span><button class="icon-btn" data-delbody="${b.id}" type="button" aria-label="Slet" style="width:36px;height:36px;border:none;background:none;color:var(--muted)">✕</button></div>`).join('')}</div>`;
 }
 function bindProgress(){
   const v = $('view');
@@ -1573,14 +1575,16 @@ function openBodySheet(){
   const s = openSheet({title: 'Registrér måling', body: `
     <div class="field"><label>Dato</label><input type="date" id="bdDate" value="${isoDate(new Date())}"></div>
     <div class="field"><label>Vægt (kg)</label><input inputmode="decimal" id="bdW" placeholder="${last && last.weight_kg ? inputNum(last.weight_kg) : 'fx 78,5'}"></div>
-    <div class="two"><div class="field"><label>Talje (cm)</label><input inputmode="decimal" id="bdWaist" placeholder="valgfri"></div>
-    <div class="field"><label>Hvilepuls</label><input inputmode="numeric" id="bdHr" placeholder="valgfri"></div></div>
+    <div class="two"><div class="field"><label>Fedtprocent (%)</label><input inputmode="decimal" id="bdFat" placeholder="${last && last.body_fat_pct ? inputNum(last.body_fat_pct) : 'valgfri'}"></div>
+    <div class="field"><label>Talje (cm)</label><input inputmode="decimal" id="bdWaist" placeholder="valgfri"></div></div>
+    <div class="field"><label>Hvilepuls</label><input inputmode="numeric" id="bdHr" placeholder="valgfri"></div>
     <div class="field"><label>Note</label><input id="bdNote" placeholder="valgfri"></div>`,
     foot: `<button class="btn" data-save type="button">Gem</button>`});
   setTimeout(() => s.q('#bdW').focus(), 300);
   s.q('[data-save]').onclick = async () => {
-    const row = {measured_on: s.q('#bdDate').value || isoDate(new Date()), weight_kg: num(s.q('#bdW').value), waist_cm: num(s.q('#bdWaist').value), resting_hr: int(s.q('#bdHr').value), note: s.q('#bdNote').value.trim()};
-    if(row.weight_kg == null && row.waist_cm == null && row.resting_hr == null){ showToast('Udfyld mindst ét felt'); return; }
+    const row = {measured_on: s.q('#bdDate').value || isoDate(new Date()), weight_kg: num(s.q('#bdW').value), waist_cm: num(s.q('#bdWaist').value), body_fat_pct: num(s.q('#bdFat').value), resting_hr: int(s.q('#bdHr').value), note: s.q('#bdNote').value.trim()};
+    if(row.body_fat_pct != null && (row.body_fat_pct < 2 || row.body_fat_pct > 70)){ showToast('Fedtprocent skal være mellem 2 og 70'); return; }
+    if(row.weight_kg == null && row.waist_cm == null && row.resting_hr == null && row.body_fat_pct == null){ showToast('Udfyld mindst ét felt'); return; }
     const r = await db(sb.from('workout_body').insert(row).select().single(), 'Målingen er gemt');
     if(!r) return;
     state.body.push(r); state.body.sort((a, b) => b.measured_on.localeCompare(a.measured_on) || b.created_at.localeCompare(a.created_at));

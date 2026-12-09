@@ -89,6 +89,7 @@ create table public.workout_body (
   measured_on date not null default current_date,
   weight_kg numeric(5,1),
   waist_cm numeric(5,1),
+  body_fat_pct numeric(4,1) check (body_fat_pct is null or body_fat_pct between 2 and 70),
   resting_hr int,
   note text not null default '',
   created_at timestamptz not null default now()
