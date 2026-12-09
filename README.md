@@ -21,7 +21,7 @@ og alle træningsdata er personlige (RLS på `auth.uid()`).
 - **Afslut**: RPE 1–10, dagsform, kropsvægt, noter, ret start/varighed, opdatér planen med dagens vægte eller gem som ny plan
 - **Historik**: kalender (styrke/cardio-farver), alle træninger pr. måned, detaljer med alle sæt, gentag, gem som plan, redigér, slet
 - **Fremskridt**: estimeret 1RM pr. øvelse, ugentlig volumen, sæt pr. muskelgruppe, rekordliste, cardio-distance/tempo,
-  km pr. uge, træningstid pr. uge og kropsvægt/talje/hvilepuls
+  km pr. uge, træningstid pr. uge og kropsvægt/fedtprocent/talje/hvilepuls
 - **Øvelseskartotek** med 72 øvelser. Hver har en dansk forklaring (muskler, trin, tips) og billeder af start-/slutposition
   (68 af dem, fra [free-exercise-db](https://github.com/yuhonas/free-exercise-db), public domain). Tryk på ⓘ eller på øvelsens billede
 - **Notifikationer** (Indstillinger → Notifikationer): påmindelse om at træne (dage med plan / hver dag / når du er bagud
