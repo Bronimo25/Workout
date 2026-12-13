@@ -1630,7 +1630,7 @@ function openSettings(){
   s.q('[data-newex]').onclick = () => { s.close(); openExerciseEditor({}, () => { showToast('Øvelsen er oprettet'); openSettings(); }); };
   s.q('[data-logout]').onclick = async () => {
     if(state.active && !await confirmSheet('Log ud?', 'Du har en træning i gang. Den bliver liggende på denne telefon.', 'Log ud')) return;
-    await sb.auth.signOut(); ls.del('traening-cache'); location.reload();
+    await sb.auth.signOut({ scope: 'local' }); ls.del('traening-cache'); location.reload();
   };
 }
 /* ---------- Skjulte øvelser ---------- */
@@ -1798,7 +1798,7 @@ async function boot(session){
   state.userId = session && session.user ? session.user.id : null;
   const { data: name, error } = await sb.rpc('my_display_name');
   if(!error){
-    if(!name){ await sb.auth.signOut(); booted = false; showAuth('Din konto har ikke adgang endnu. Bed om at blive tilføjet.'); return; }
+    if(!name){ await sb.auth.signOut({ scope: 'local' }); booted = false; showAuth('Din konto har ikke adgang endnu. Bed om at blive tilføjet.'); return; }
     state.me = name; ls.set('traening-me', name);
     if(window.BronimoPasskey) BronimoPasskey.offer(sb);
   }
