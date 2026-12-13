@@ -1800,6 +1800,7 @@ async function boot(session){
   if(!error){
     if(!name){ await sb.auth.signOut(); booted = false; showAuth('Din konto har ikke adgang endnu. Bed om at blive tilføjet.'); return; }
     state.me = name; ls.set('traening-me', name);
+    if(window.BronimoPasskey) BronimoPasskey.offer(sb);
   }
   await refresh();
   handleLaunch();
@@ -1811,7 +1812,7 @@ if(!window.supabase || typeof window.supabase.createClient !== 'function'){
   else showAuth('Kunne ikke indlæse — tjek internetforbindelsen og genindlæs siden.');
 } else {
   let recoveryMode = /type=recovery/.test(location.hash + location.search);
-  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { experimental: { passkey: true } } });
   const showRecovery = () => {
     $('auth').classList.remove('hidden'); $('app').classList.add('hidden');
     $('loginCard').classList.add('hidden'); $('recoveryCard').classList.remove('hidden');
@@ -1835,6 +1836,7 @@ if(!window.supabase || typeof window.supabase.createClient !== 'function'){
     $('authError').textContent = error ? (error.message === 'Invalid login credentials' ? 'Forkert e-mail eller adgangskode.' : error.message) : '';
   };
   $('authLoginBtn').addEventListener('click', doLogin);
+  if(window.BronimoPasskey) BronimoPasskey.attachLogin(sb, { after: $('authLoginBtn'), msg: t => { $('authError').classList.remove('ok'); $('authError').textContent = t; } });
   $('authPassword').addEventListener('keydown', e => { if(e.key === 'Enter') doLogin(); });
   $('authForgotBtn').addEventListener('click', async () => {
     const email = $('authEmail').value.trim(), el = $('authError'); el.classList.remove('ok');
