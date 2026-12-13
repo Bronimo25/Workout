@@ -1595,17 +1595,14 @@ function openBodySheet(){
 /* =========================================================
    Indstillinger
    ========================================================= */
-function setTheme(t){ if(t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; ls.set('traening-theme', t); }
-setTheme(ls.get('traening-theme', 'system'));
+// Tema styres af Grundindstillinger (bronimo-settings.js), fælles for alle familiens apps
 function openSettings(){
   const st = Object.assign({}, state.settings);
-  const theme = ls.get('traening-theme', 'system');
   const own = state.exercises.filter(e => e.user_id);
   const s = openSheet({title: 'Indstillinger', body: `
     <div class="field"><label>Ugemål (træninger pr. uge)</label><div class="stepper"><button type="button" data-g="-1">−</button><input id="stGoal" value="${st.weekly_goal}" readonly><button type="button" data-g="1">+</button></div></div>
     <div class="field"><label>Standard pause mellem sæt</label><div class="seg" id="stRest" style="margin:0">${[60, 90, 120, 180].map(x => `<button type="button" data-r="${x}" class="${x === st.default_rest_sec ? 'on' : ''}">${fmtClock(x)}</button>`).join('')}</div></div>
     <label class="toggle-row"><span>Lyd ved pause-slut og rekorder<small>Telefonen vibrerer også (Android)</small></span><span class="switch"><input type="checkbox" id="stSound" ${st.sound ? 'checked' : ''}><span></span></span></label>
-    <div class="field"><label>Udseende</label><div class="seg" id="stTheme" style="margin:0">${[['system', 'Auto'], ['light', 'Lys'], ['dark', 'Mørk']].map(([k, l]) => `<button type="button" data-t="${k}" class="${k === theme ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="list" style="margin-bottom:1rem">
       <button class="row" data-notif type="button"><span class="ic">🔔</span><span class="t"><b>Notifikationer</b><small>${[state.settings.remind_enabled ? 'Påmindelse kl. ' + state.settings.remind_time : '', state.settings.quote_enabled ? 'Citat kl. ' + state.settings.quote_time : ''].filter(Boolean).join(' · ') || 'Påmindelse om at træne og dagens citat'}</small></span><span class="chev">›</span></button>
       <button class="row" data-hidden type="button"><span class="ic">🙈</span><span class="t"><b>Skjulte øvelser</b><small>${(state.settings.hidden_exercises || []).length ? state.settings.hidden_exercises.length + ' skjult fra oversigten' : 'Vælg øvelser, du ikke vil se i oversigten'}</small></span><span class="chev">›</span></button>
@@ -1613,8 +1610,9 @@ function openSettings(){
     <div class="section-label">Mine øvelser</div>
     <div class="list" style="margin-bottom:1rem">${own.map(e => `<button class="row" data-ex="${e.id}" type="button" style="min-height:52px"><span class="t"><b>${esc(e.name)}</b><small>${esc([e.kind === 'cardio' ? 'Cardio' : 'Styrke', e.muscle, e.equipment].filter(Boolean).join(' · '))}</small></span><span class="chev">›</span></button>`).join('')}
       <button class="row" data-newex type="button" style="min-height:52px;color:var(--accent);font-weight:600">+ Ny øvelse</button></div>
-    <div class="btns"><button class="btn secondary" data-logout type="button">Log ud${state.me ? ' (' + esc(state.me) + ')' : ''}</button></div>
-    <p class="muted" style="text-align:center;margin-top:1rem;font-size:.76rem">Træning · samme konto som Budgetoverblik og Indkøb</p>
+    <div class="section-label">Grundindstillinger</div>
+    <div class="card" id="baseSettings" style="padding:.9rem 1rem;margin-bottom:1rem"></div>
+    <p class="muted" style="text-align:center;margin-top:1rem;font-size:.76rem">Træning${state.me ? ' · logget ind som ' + esc(state.me) : ''} · samme konto som familiens andre apps</p>
   `, onClose: saveSettings});
   function saveSettings(){
     const changed = st.weekly_goal !== state.settings.weekly_goal || st.default_rest_sec !== state.settings.default_rest_sec || st.sound !== state.settings.sound;
@@ -1623,15 +1621,14 @@ function openSettings(){
   s.qa('[data-g]').forEach(b => b.onclick = () => { st.weekly_goal = Math.min(14, Math.max(1, st.weekly_goal + (+b.dataset.g))); s.q('#stGoal').value = st.weekly_goal; });
   s.qa('#stRest [data-r]').forEach(b => b.onclick = () => { st.default_rest_sec = +b.dataset.r; s.qa('#stRest button').forEach(x => x.classList.toggle('on', x === b)); });
   s.q('#stSound').onchange = e => { st.sound = e.target.checked; if(st.sound){ unlockAudio(); const prev = state.settings.sound; state.settings.sound = true; beep(false); state.settings.sound = prev; } };
-  s.qa('#stTheme [data-t]').forEach(b => b.onclick = () => { setTheme(b.dataset.t); s.qa('#stTheme button').forEach(x => x.classList.toggle('on', x === b)); });
   s.qa('[data-ex]').forEach(b => b.onclick = () => openOwnExercise(b.dataset.ex, s));
   s.q('[data-notif]').onclick = () => { s.close(); openNotifications(); };
   s.q('[data-hidden]').onclick = () => { s.close(); openHiddenExercises(); };
   s.q('[data-newex]').onclick = () => { s.close(); openExerciseEditor({}, () => { showToast('Øvelsen er oprettet'); openSettings(); }); };
-  s.q('[data-logout]').onclick = async () => {
-    if(state.active && !await confirmSheet('Log ud?', 'Du har en træning i gang. Den bliver liggende på denne telefon.', 'Log ud')) return;
+  if(window.BronimoSettings) BronimoSettings.mount(s.q('#baseSettings'), {sb, onLogout: async () => {
+    if(state.active && !await confirmSheet('Log ud?', 'Du har en træning i gang. Den bliver liggende på denne telefon.', 'Log ud')){ s.q('[data-bs-act="logout"]').disabled = false; return; }
     await sb.auth.signOut({ scope: 'local' }); ls.del('traening-cache'); location.reload();
-  };
+  }});
 }
 /* ---------- Skjulte øvelser ---------- */
 function openHiddenExercises(){
@@ -1801,6 +1798,7 @@ async function boot(session){
     if(!name){ await sb.auth.signOut({ scope: 'local' }); booted = false; showAuth('Din konto har ikke adgang endnu. Bed om at blive tilføjet.'); return; }
     state.me = name; ls.set('traening-me', name);
     if(window.BronimoPasskey) BronimoPasskey.offer(sb);
+    if(window.BronimoSettings) BronimoSettings.init(sb);
   }
   await refresh();
   handleLaunch();
