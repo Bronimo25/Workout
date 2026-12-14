@@ -580,8 +580,8 @@ function openPlanEditor(plan){
   const isEdit = !!p.id;
   let persist = null; // eksisterende plan gemmes automatisk (sættes nedenfor)
   const s = openSheet({title: isEdit ? 'Redigér plan' : 'Ny plan', full: true, body: '<div id="peBody"></div>',
-    foot: isEdit ? `<button class="btn danger" data-del type="button">Slet plan</button>` : `<button class="btn" data-save type="button">Gem plan</button>`,
-    onClose: () => persist && persist()});
+    foot: isEdit ? `<button class="btn danger" data-del type="button">Slet plan</button>` : `<button class="btn" data-save type="button">Tilføj plan</button>`,
+    onClose: async () => { if(persist) await persist(); offerUndo(); }});
   const body = s.q('#peBody');
   const draw = () => {
     body.innerHTML = `
@@ -605,6 +605,16 @@ function openPlanEditor(plan){
       position: p.id ? orig.position ?? 0 : (Math.max(-1, ...state.plans.map(x => x.position)) + 1)};
   };
   let lastSaved = isEdit ? JSON.stringify(buildRow()) : null;
+  // Luk = gem (fælles regel): ved luk vises "Gemt ✓ Fortryd", hvis planen er ændret, og Fortryd lægger den gamle version tilbage
+  const firstSaved = lastSaved;
+  const offerUndo = () => {
+    if(!isEdit || deleted || lastSaved === firstSaved || !window.BronimoSheet) return;
+    const orig = JSON.parse(firstSaved);
+    BronimoSheet.saved(async () => {
+      const back = await db(sb.from('workout_plans').upsert(orig).select().single()); if(!back) throw new Error('fejl');
+      state.plans = state.plans.filter(x => x.id !== back.id).concat([back]); saveCache(); derive(); render();
+    });
+  };
   if(isEdit) persist = async () => {
     clearTimeout(timer);
     if(deleted) return;
@@ -745,7 +755,7 @@ function openExerciseEditor(ex, onSaved){
   if(!e.muscle) e.muscle = e.kind === 'cardio' ? 'Kondition' : 'Bryst';
   const isEdit = !!e.id;
   let persist = null, savedOnce = null;
-  const s = openSheet({title: isEdit ? 'Redigér øvelse' : 'Ny øvelse', onClose: async () => { if(persist) await persist(); if(savedOnce && onSaved) onSaved(savedOnce); }, body: `
+  const s = openSheet({title: isEdit ? 'Redigér øvelse' : 'Ny øvelse', onClose: async () => { if(persist) await persist(); if(savedOnce && onSaved) onSaved(savedOnce); offerUndo(); }, body: `
     <div class="field"><label>Navn</label><input id="exName" value="${esc(e.name)}" maxlength="60" placeholder="Fx Pec deck" autocomplete="off"></div>
     <div class="seg" id="exKind"><button type="button" data-k="strength" class="${e.kind === 'strength' ? 'on' : ''}">🏋️ Styrke</button><button type="button" data-k="cardio" class="${e.kind === 'cardio' ? 'on' : ''}">🏃 Cardio</button></div>
     <div class="two"><div class="field"><label>Muskelgruppe</label><select id="exMuscle">${MUSCLES.map(m => `<option ${m === e.muscle ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
@@ -753,9 +763,18 @@ function openExerciseEditor(ex, onSaved){
     <datalist id="equipList">${['Vægtstang','Håndvægte','Maskine','Kabel','Kettlebell','Kropsvægt','Medicinbold','Elastik','Løb','Cykel','Romaskine','Svømning'].map(x => `<option value="${x}">`).join('')}</datalist>
     <label class="toggle-row"><span>Kropsvægtsøvelse<small>Vægt er valgfri (ekstra kg)</small></span><span class="switch"><input type="checkbox" id="exBw" ${e.bodyweight ? 'checked' : ''}><span></span></span></label>
     <div class="field"><label>Noter</label><textarea id="exNotes" placeholder="Fx sædehøjde 4, greb …">${esc(e.notes)}</textarea></div>
-  `, foot: isEdit ? (e.user_id ? `<button class="btn danger" data-del type="button">Slet øvelse</button>` : '') : `<button class="btn" data-save type="button">Gem øvelse</button>`});
+  `, foot: isEdit ? (e.user_id ? `<button class="btn danger" data-del type="button">Slet øvelse</button>` : '') : `<button class="btn" data-save type="button">Tilføj øvelse</button>`});
   const buildRow = () => ({id: e.id || uuid(), name: s.q('#exName').value.trim(), kind: e.kind, muscle: s.q('#exMuscle').value, equipment: s.q('#exEquip').value.trim(), bodyweight: s.q('#exBw').checked, notes: s.q('#exNotes').value.trim()});
   let timer = null, deleted = false, lastSaved = isEdit ? JSON.stringify(buildRow()) : null;
+  const firstSaved = lastSaved;
+  const offerUndo = () => {
+    if(!isEdit || deleted || lastSaved === firstSaved || !window.BronimoSheet) return;
+    const orig = {...JSON.parse(firstSaved), name: e.name};
+    BronimoSheet.saved(async () => {
+      const back = await db(sb.from('workout_exercises').upsert(orig).select().single()); if(!back) throw new Error('fejl');
+      state.exercises = state.exercises.filter(x => x.id !== back.id).concat([back]); saveCache(); derive(); render();
+    });
+  };
   const schedule = () => { if(!isEdit) return; clearTimeout(timer); timer = setTimeout(() => persist(), 800); };
   if(isEdit){
     persist = async () => {
@@ -1351,7 +1370,7 @@ function openSessionDetail(id, fresh = false){
     ${groups.map(g => `<div class="detail-ex"><h4>${g.kind === 'cardio' ? cardioIcon(g.name) : '🏋️'} ${esc(g.name)}</h4><div class="detail-sets">${g.sets.map(st => g.kind === 'cardio'
       ? `<span class="${st.is_pr ? 'pr' : ''}">${[st.duration_sec ? fmtClock(st.duration_sec) : '', st.distance_km ? fmt(st.distance_km, 2) + ' km' : '', st.duration_sec && st.distance_km ? fmtPace(paceOf(st.duration_sec, st.distance_km)) : '', st.avg_hr ? '♥ ' + st.avg_hr : '', st.calories ? st.calories + ' kcal' : ''].filter(Boolean).join(' · ')}</span>`
       : `<span class="${st.set_type === 'warmup' ? 'w' : ''} ${st.is_pr ? 'pr' : ''}">${SET_TYPES[st.set_type] ? SET_TYPES[st.set_type] + ' ' : ''}${st.weight_kg != null && Number(st.weight_kg) ? fmt(st.weight_kg) + ' kg × ' : ''}${st.reps ?? '–'}${st.is_pr ? ' 🏆' : ''}</span>`).join('')}</div></div>`).join('') || '<p class="muted">Ingen sæt.</p>'}
-    <div class="btns" style="margin-top:1.2rem"><button class="btn secondary" data-a="plan" type="button">Gem som plan</button><button class="btn secondary" data-a="edit" type="button">Redigér</button></div>
+    <div class="btns" style="margin-top:1.2rem"><button class="btn secondary" data-a="plan" type="button">＋ Lav til plan</button><button class="btn secondary" data-a="edit" type="button">Redigér</button></div>
     <div class="btns"><button class="btn danger" data-a="del" type="button">Slet træning</button></div>
   `, foot: fresh ? `<button class="btn" data-a="close" type="button">Færdig</button>` : `<button class="btn" data-a="repeat" type="button">🔁 Gentag træningen</button>`});
   sh.qa('[data-a]').forEach(b => b.onclick = async () => {
@@ -1367,7 +1386,7 @@ function openSessionEdit(id){
   const s = D.sessionById.get(id); if(!s) return;
   const startLocal = new Date(new Date(s.started_at).getTime() - new Date().getTimezoneOffset()*60000).toISOString().slice(0, 16);
   let rpe = s.rpe, energy = s.energy, persist = null;
-  const sh = openSheet({title: 'Redigér træning', onClose: () => persist && persist(), body: `
+  const sh = openSheet({title: 'Redigér træning', onClose: async () => { if(persist) await persist(); offerUndo(); }, body: `
     <div class="field"><label>Navn</label><input id="seName" value="${esc(s.name)}" maxlength="60"></div>
     <div class="two"><div class="field"><label>Start</label><input type="datetime-local" id="seStart" value="${startLocal}"></div>
     <div class="field"><label>Varighed (min)</label><input inputmode="numeric" id="seDur" value="${Math.round((s.duration_sec||0)/60)}"></div></div>
@@ -1382,6 +1401,17 @@ function openSessionEdit(id){
     return {name: sh.q('#seName').value.trim() || s.name, started_at: start.toISOString(), ended_at: new Date(start.getTime() + dur*1000).toISOString(), duration_sec: dur, rpe, energy, notes: sh.q('#seNotes').value.trim()};
   };
   let lastSaved = JSON.stringify(buildPatch());
+  const firstSaved = lastSaved;
+  const offerUndo = () => {
+    if(deleted || lastSaved === firstSaved || !window.BronimoSheet) return;
+    const orig = JSON.parse(firstSaved);
+    BronimoSheet.saved(async () => {
+      const q = state.queue.find(x => x.session.id === id);
+      if(q){ Object.assign(q.session, orig); ls.set('traening-queue', state.queue); }
+      else { const r = await db(sb.from('workout_sessions').update(orig).eq('id', id).select().single()); if(!r) throw new Error('fejl'); state.sessions = state.sessions.map(x => x.id === id ? r : x); }
+      saveCache(); derive(); render();
+    });
+  };
   persist = async () => {
     clearTimeout(timer);
     if(deleted) return;
@@ -1579,7 +1609,7 @@ function openBodySheet(){
     <div class="field"><label>Talje (cm)</label><input inputmode="decimal" id="bdWaist" placeholder="valgfri"></div></div>
     <div class="field"><label>Hvilepuls</label><input inputmode="numeric" id="bdHr" placeholder="valgfri"></div>
     <div class="field"><label>Note</label><input id="bdNote" placeholder="valgfri"></div>`,
-    foot: `<button class="btn" data-save type="button">Gem</button>`});
+    foot: `<button class="btn" data-save type="button">Tilføj måling</button>`});
   setTimeout(() => s.q('#bdW').focus(), 300);
   s.q('[data-save]').onclick = async () => {
     const row = {measured_on: s.q('#bdDate').value || isoDate(new Date()), weight_kg: num(s.q('#bdW').value), waist_cm: num(s.q('#bdWaist').value), body_fat_pct: num(s.q('#bdFat').value), resting_hr: int(s.q('#bdHr').value), note: s.q('#bdNote').value.trim()};
