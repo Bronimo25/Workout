@@ -36,5 +36,9 @@ og alle træningsdata er personlige (RLS på `auth.uid()`).
 - `supabase/functions/traening-push/` — edge function der sender notifikationer (pg_cron hvert kvarter)
 - `img/ex/` — øvelsesbilleder (komprimeret til 480 px)
 
+## Nye versioner
+Appen åbner fra telefonens lager (service worker), så den virker uden dækning. Hæv derfor altid `CACHE_NAME` i `sw.js`
+(og `?v=` i `index.html`), når en fil ændres. Ellers får telefonerne ikke den nye version.
+
 ## Database
 Se `supabase/schema.sql` (migration `workout_schema`).

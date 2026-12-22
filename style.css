@@ -291,6 +291,14 @@ main{padding:.6rem .9rem calc(var(--tabbar-h) + 90px + env(safe-area-inset-botto
 .rest-t b{font-size:1.45rem;font-variant-numeric:tabular-nums;}
 .rest-b{height:42px;min-width:46px;border-radius:12px;border:none;background:color-mix(in srgb, var(--bg) 16%, transparent);color:inherit;font-weight:700;font-size:.9rem;padding:0 .6rem;}
 .rest-b.skip{font-size:.8rem;}
+.rest-t,.rest-b,.set-h span{white-space:nowrap;}
+@media (max-width:380px){.rest{gap:.35rem;}.rest-b{padding:0 .45rem;}}
+@media (max-width:360px){
+  .rest-ring{display:none;}
+  .rest-b{min-width:0;padding:0 .5rem;}
+  .set-h,.set{grid-template-columns:30px 1fr 62px 50px 46px;gap:.3rem;}
+  .set-h{font-size:.58rem;letter-spacing:0;}
+}
 
 /* ---------- Sheets ---------- */
 .scrim{position:fixed;inset:0;background:rgba(20,20,18,.42);opacity:0;transition:opacity .2s;}
