@@ -36,6 +36,7 @@ const DAY = 864e5;
 function startOfWeek(d){ const x = new Date(d); x.setHours(0,0,0,0); x.setDate(x.getDate() - (x.getDay()+6)%7); return x; }
 function addDays(d, n){ const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 const isoDate = d => { const x = new Date(d); return `${x.getFullYear()}-${pad(x.getMonth()+1)}-${pad(x.getDate())}`; };
+const localInput = d => { const x = new Date(d); return `${isoDate(x)}T${pad(x.getHours())}:${pad(x.getMinutes())}`; }; // til datetime-local, med datoens egen sommer-/vintertid
 const isoWeekday = d => (new Date(d).getDay() + 6) % 7 + 1; // 1 = mandag
 const WD = ['Man','Tir','Ons','Tor','Fre','Lør','Søn'];
 const WD1 = ['M','T','O','T','F','L','S'];
@@ -114,6 +115,15 @@ function derive(){
   const byName = new Map(state.exercises.map(e => [e.name.toLowerCase(), e]));
   D = {sessions, sessionById, setsBySession, exById, hist, byName};
 }
+// Det, der følger med en træning i køen (kropsvægt, planens nye vægte, ny plan), vises med det samme, også før det er gemt på serveren
+function withWeights(items, weights){ return (items || []).map(it => it.kind !== 'cardio' && it.exercise_id && weights[it.exercise_id] != null ? Object.assign({}, it, {weight: weights[it.exercise_id]}) : it); }
+function applyQueue(){
+  for(const q of state.queue){
+    if(q.body && !state.body.some(b => b.id === q.body.id)) state.body = [q.body, ...state.body].sort((a, b) => b.measured_on.localeCompare(a.measured_on));
+    if(q.newPlan && !state.plans.some(p => p.id === q.newPlan.id)) state.plans = state.plans.concat([q.newPlan]);
+    if(q.plan) state.plans = state.plans.map(p => p.id === q.plan.id ? Object.assign({}, p, {items: withWeights(p.items, q.plan.weights)}) : p);
+  }
+}
 function lastFor(key, excludeId){ return (D.hist.get(key) || []).find(h => h.session.id !== excludeId) || null; }
 function bestFor(key, excludeId){
   const b = {e1rm: 0, weight: 0, reps: 0, distance: 0, pace: null, volume: 0, has: false};
@@ -149,33 +159,50 @@ async function fetchAll(table, col, asc){
   }
   return out;
 }
-let refreshing = false;
+// Uden gyldigt login svarer databasen med tomme lister, og de må aldrig overskrive det, der ligger på telefonen
+async function hasSession(){ try{ const { data } = await sb.auth.getSession(); return !!(data && data.session); }catch{ return false; } }
+let refreshing = false, savedJobs = 0;
 async function refresh(){
   if(!sb || refreshing) return; refreshing = true;
   try{
+    if(!await hasSession()) throw new Error('intet gyldigt login lige nu');
+    const before = savedJobs;
     const [exercises, plans, sessions, sets, body, settings] = await Promise.all([
       fetchAll('workout_exercises', 'name', true), fetchAll('workout_plans', 'position', true),
       fetchAll('workout_sessions', 'started_at', false), fetchAll('workout_sets', 'created_at', true),
       fetchAll('workout_body', 'measured_on', false), sb.from('workout_settings').select('*').maybeSingle()
     ]);
-    Object.assign(state, {exercises, plans, sessions, sets, body});
+    if(before !== savedJobs){ refreshing = false; return refresh(); } // en træning blev gemt imens: svaret kan mangle den
+    Object.assign(state, {exercises, plans, sessions, sets, body}); applyQueue();
     if(settings.data) state.settings = Object.assign({}, DEFAULT_SETTINGS, pickSettings(settings.data));
     saveCache(); derive(); render(); setSync();
   }catch(e){ console.error('Kunne ikke hente data', e); setSync('offline'); }
   refreshing = false;
   flushQueue();
 }
+// Afviser serveren en af disse, siges det til, men træningen selv er gemt og køen går videre. Netværksfejl kastes, så der prøves igen.
+async function saveExtras(q){
+  const check = (error, what) => { if(!error) return true; if(!error.code) throw error; console.error(what, error); showToast(`${what} kunne ikke gemmes: ${error.message || error.code}`); return false; };
+  if(q.body) check((await sb.from('workout_body').upsert(q.body)).error, 'Kropsvægten');
+  if(q.newPlan) check((await sb.from('workout_plans').upsert(q.newPlan)).error, 'Den nye plan');
+  if(q.plan){ // hentes først, så ændringer lavet i planen imens ikke overskrives
+    const { data, error } = await sb.from('workout_plans').select('items').eq('id', q.plan.id).maybeSingle();
+    if(check(error, 'Planens vægte') && data) check((await sb.from('workout_plans').update({items: withWeights(data.items, q.plan.weights)}).eq('id', q.plan.id)).error, 'Planens vægte');
+  }
+}
 let flushing = false;
 async function flushQueue(){
   if(!sb || flushing || !state.queue.length){ setSync(); return; }
   flushing = true; setSync('pending');
   try{
+    if(!await hasSession()) throw new Error('intet gyldigt login lige nu');
     while(state.queue.length){
       const q = state.queue[0];
       let r = await sb.from('workout_sessions').upsert(q.session); if(r.error) throw r.error;
       if(q.replace){ r = await sb.from('workout_sets').delete().eq('session_id', q.session.id); if(r.error) throw r.error; }
       if(q.sets.length){ r = await sb.from('workout_sets').upsert(q.sets); if(r.error) throw r.error; }
-      state.queue.shift(); ls.set('traening-queue', state.queue);
+      await saveExtras(q);
+      state.queue = state.queue.filter(x => x !== q); ls.set('traening-queue', state.queue); savedJobs++;
       state.sessions = state.sessions.filter(s => s.id !== q.session.id).concat([q.session]);
       state.sets = state.sets.filter(s => s.session_id !== q.session.id).concat(q.sets);
     }
@@ -505,11 +532,18 @@ function bindPlans(){
   v.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openPlanDetail(b.dataset.open));
 }
 function openNewPlanSheet(){
+  const draft = planDraft();
   const s = openSheet({title: 'Ny plan', body: `
+    ${draft ? `<div class="list" style="margin-bottom:.3rem"><button class="row" data-draft type="button"><span class="ic">${esc(draft.icon || '💪')}</span><span class="t"><b>Fortsæt kladde</b><small>${esc(draft.name || 'Uden navn')} · ${planSummary(draft)}</small></span><span class="chev">›</span></button></div>
+    <div style="text-align:right;margin-bottom:.6rem"><button class="link-btn danger" data-deldraft type="button">Slet kladde</button></div>` : ''}
     <div class="list" style="margin-bottom:1rem"><button class="row" data-blank type="button"><span class="ic">✏️</span><span class="t"><b>Byg din egen</b><small>Vælg øvelser, sæt, reps og cardio</small></span><span class="chev">›</span></button></div>
     <div class="section-label">Start fra en skabelon</div>
     <div class="list">${TEMPLATES.map((t, i) => `<button class="row" data-tpl="${i}" type="button"><span class="ic ${t.items.every(x => x.min) ? 'cardio' : ''}">${t.icon}</span><span class="t"><b>${esc(t.name)}</b><small>${esc(t.items.map(x => x.n).join(', '))}</small></span><span class="chev">›</span></button>`).join('')}</div>
   `});
+  if(draft){
+    s.q('[data-draft]').onclick = () => { s.close(); openPlanEditor(draft); };
+    s.q('[data-deldraft]').onclick = async () => { if(await confirmSheet('Slet kladde?', `"${draft.name || 'Uden navn'}" slettes.`, 'Slet', true)){ ls.del(DRAFT_KEY); s.close(); showToast('Kladden er slettet'); } };
+  }
   s.q('[data-blank]').onclick = () => { s.close(); openPlanEditor(null); };
   s.qa('[data-tpl]').forEach(b => b.onclick = () => { s.close(); openPlanEditor(planFromTemplate(TEMPLATES[+b.dataset.tpl])); });
 }
@@ -534,7 +568,7 @@ async function deleteSession(id){
   const s = D.sessionById.get(id); if(!s) return false;
   if(!await confirmSheet('Slet træning?', `"${s.name}" fra ${dayLabel(s.started_at).toLowerCase()} og alle dens sæt slettes permanent.`, 'Slet', true)) return false;
   const qi = state.queue.findIndex(q => q.session.id === id);
-  if(qi >= 0){ state.queue.splice(qi, 1); ls.set('traening-queue', state.queue); }
+  if(qi >= 0){ const [q] = state.queue.splice(qi, 1); ls.set('traening-queue', state.queue); if(q.body) state.body = state.body.filter(b => b.id !== q.body.id); }
   else if(!await db(sb.from('workout_sessions').delete().eq('id', id))) return false;
   state.sessions = state.sessions.filter(x => x.id !== id); state.sets = state.sets.filter(x => x.session_id !== id);
   saveCache(); derive(); render(); showToast('Træningen er slettet');
@@ -574,6 +608,8 @@ function openPlanDetail(id){
 }
 
 /* ---------- Plan-editor ---------- */
+const DRAFT_KEY = 'traening-plan-kladde'; // en ny plan, der er lukket uden "Tilføj plan"
+const planDraft = () => ls.get(DRAFT_KEY, null);
 function openPlanEditor(plan){
   const p = plan || {id: null, name: '', icon: '💪', notes: '', items: [], weekdays: []};
   p.items = p.items || []; p.weekdays = p.weekdays || [];
@@ -581,7 +617,7 @@ function openPlanEditor(plan){
   let persist = null; // eksisterende plan gemmes automatisk (sættes nedenfor)
   const s = openSheet({title: isEdit ? 'Redigér plan' : 'Ny plan', full: true, body: '<div id="peBody"></div>',
     foot: isEdit ? `<button class="btn danger" data-del type="button">Slet plan</button>` : `<button class="btn" data-save type="button">Tilføj plan</button>`,
-    onClose: async () => { if(persist) await persist(); offerUndo(); }});
+    onClose: async () => { if(persist) await persist(); else closeDraft(); offerUndo(); }});
   const body = s.q('#peBody');
   const draw = () => {
     body.innerHTML = `
@@ -596,7 +632,15 @@ function openPlanEditor(plan){
   };
   const sync = () => { const n = s.q('#peName'); if(n) p.name = n.value; const t = s.q('#peNotes'); if(t) p.notes = t.value; };
   let timer = null, deleted = false;
-  const schedule = () => { if(!isEdit) return; clearTimeout(timer); timer = setTimeout(() => persist(), 800); };
+  // Ny plan: hver ændring gemmes som kladde på telefonen, indtil planen er tilføjet
+  const untouched = JSON.stringify(p); let added = false;
+  const saveDraft = () => { sync(); if(JSON.stringify(p) !== untouched) ls.set(DRAFT_KEY, p); };
+  const closeDraft = () => {
+    if(added) return;
+    saveDraft();
+    if(JSON.stringify(p) !== untouched) showToast('Planen er ikke tilføjet, men gemt som kladde', {action: 'Fortsæt', onAction: () => openPlanEditor(planDraft()), ms: 6000});
+  };
+  const schedule = () => { if(!isEdit) return saveDraft(); clearTimeout(timer); timer = setTimeout(() => persist(), 800); };
   const buildRow = () => {
     const orig = state.plans.find(x => x.id === p.id) || {};
     const kinds = new Set(p.items.map(i => i.kind));
@@ -671,7 +715,8 @@ function openPlanEditor(plan){
     const saved = await db(sb.from('workout_plans').upsert(row).select().single());
     if(!saved) return;
     state.plans = state.plans.filter(x => x.id !== saved.id).concat([saved]);
-    saveCache(); derive(); render(); s.close(); showToast('Planen er gemt');
+    added = true; ls.del(DRAFT_KEY);
+    saveCache(); derive(); render(); s.close(); showToast('Planen er tilføjet');
   };
 }
 function planItemHtml(it, i, n){
@@ -1202,7 +1247,7 @@ function openFinishSheet(){
   const lastBody = state.body.find(b => b.weight_kg);
   const prs = [];
   for(const e of a.ex) for(const s of e.sets) if(s.done && s.pr) prs.push(e.kind === 'cardio' ? `${e.name}: ${[num(s.dist) ? fmt(num(s.dist), 2) + ' km' : '', parseDur(s.dur) ? fmtDur(parseDur(s.dur)) : ''].filter(Boolean).join(' på ')}` : `${e.name}: ${fmt(num(s.weight) || 0)} kg × ${int(s.reps)}`);
-  const startLocal = new Date(a.started_at - new Date().getTimezoneOffset()*60000).toISOString().slice(0, 16);
+  const startLocal = localInput(a.started_at);
   let rpe = null, energy = null;
   const s = openSheet({title: 'Afslut træning', full: true, body: `
     <div class="sum-hero"><div class="e">${prs.length ? '🏆' : '🎉'}</div><h2>${prs.length ? 'Ny rekord!' : 'Godt gået!'}</h2><p>${esc(a.name)}</p></div>
@@ -1272,30 +1317,22 @@ async function saveWorkout({name, start, dur, bw, rpe, energy, notes, upd, asNew
       ? {exercise_id: e.exercise_id, name: e.name, kind: 'cardio', duration_min: Math.round((parseDur((work[0] || {}).dur) || 0)/60) || null, distance_km: num((work[0] || {}).dist), note: e.note || ''}
       : {exercise_id: e.exercise_id, name: e.name, kind: 'strength', sets: work.length, reps: e.target.reps || int((work[0] || {}).reps), weight: Math.max(0, ...work.map(s => num(s.weight) || 0)) || null, rest: e.rest, note: e.note || ''};
   });
-  state.queue.push({session, sets}); ls.set('traening-queue', state.queue);
-  const planId = a.plan_id;
-  endWorkout(true);
+  // Alt lægges i køen sammen med træningen, så intet går tabt uden dækning
+  const job = {session, sets};
+  if(bw) job.body = {id: uuid(), measured_on: isoDate(start), weight_kg: bw, note: '', created_at: new Date().toISOString()};
+  if(upd && a.plan_id){
+    const weights = {};
+    for(const x of items) if(x.kind !== 'cardio' && x.exercise_id && x.weight != null) weights[x.exercise_id] = x.weight;
+    if(Object.keys(weights).length) job.plan = {id: a.plan_id, weights};
+  }
+  if(asNew && items.length) job.newPlan = {id: uuid(), name, icon: session.icon, items, weekdays: [], notes: '', focus: items.every(x => x.kind === 'cardio') ? 'cardio' : items.every(x => x.kind === 'strength') ? 'strength' : 'mix', position: Math.max(-1, ...state.plans.map(x => x.position)) + 1};
+  state.queue.push(job); ls.set('traening-queue', state.queue);
+  applyQueue(); saveCache();
+  endWorkout();
   derive(); render();
   openSessionDetail(session.id, true);
+  if(job.newPlan) showToast('Gemt som ny plan');
   await flushQueue();
-  if(bw) db(sb.from('workout_body').insert({measured_on: isoDate(start), weight_kg: bw}).select().single()).then(r => { if(r && r.id){ state.body.unshift(r); state.body.sort((x, y) => y.measured_on.localeCompare(x.measured_on)); saveCache(); render(); } });
-  if(upd && planId){
-    const p = state.plans.find(x => x.id === planId);
-    if(p){
-      const newItems = p.items.map(it => {
-        const m = items.find(x => x.exercise_id && x.exercise_id === it.exercise_id);
-        if(!m) return it;
-        return it.kind === 'cardio' ? it : Object.assign({}, it, {weight: m.weight ?? it.weight});
-      });
-      const r = await db(sb.from('workout_plans').update({items: newItems}).eq('id', p.id).select().single());
-      if(r && r.id){ state.plans = state.plans.map(x => x.id === r.id ? r : x); saveCache(); }
-    }
-  }
-  if(asNew && items.length){
-    const row = {id: uuid(), name, icon: session.icon, items, weekdays: [], notes: '', focus: items.every(x => x.kind === 'cardio') ? 'cardio' : items.every(x => x.kind === 'strength') ? 'strength' : 'mix', position: Math.max(-1, ...state.plans.map(x => x.position)) + 1};
-    const r = await db(sb.from('workout_plans').insert(row).select().single(), 'Gemt som ny plan');
-    if(r && r.id){ state.plans.push(r); saveCache(); render(); }
-  }
 }
 function endWorkout(){
   state.active = null; ls.del('traening-active');
@@ -1384,12 +1421,12 @@ function openSessionDetail(id, fresh = false){
 }
 function openSessionEdit(id){
   const s = D.sessionById.get(id); if(!s) return;
-  const startLocal = new Date(new Date(s.started_at).getTime() - new Date().getTimezoneOffset()*60000).toISOString().slice(0, 16);
+  const startLocal = localInput(s.started_at), durMin = String(Math.round((s.duration_sec||0)/60));
   let rpe = s.rpe, energy = s.energy, persist = null;
   const sh = openSheet({title: 'Redigér træning', onClose: async () => { if(persist) await persist(); offerUndo(); }, body: `
     <div class="field"><label>Navn</label><input id="seName" value="${esc(s.name)}" maxlength="60"></div>
     <div class="two"><div class="field"><label>Start</label><input type="datetime-local" id="seStart" value="${startLocal}"></div>
-    <div class="field"><label>Varighed (min)</label><input inputmode="numeric" id="seDur" value="${Math.round((s.duration_sec||0)/60)}"></div></div>
+    <div class="field"><label>Varighed (min)</label><input inputmode="numeric" id="seDur" value="${durMin}"></div></div>
     <div class="section-label">RPE</div><div class="scale" id="seRpe">${[1,2,3,4,5,6,7,8,9,10].map(n => `<button type="button" data-v="${n}" class="${n === rpe ? 'on' : ''}">${n}</button>`).join('')}</div>
     <div class="section-label">Dagsform</div><div class="scale five" id="seEnergy">${ENERGY.map((x, k) => `<button type="button" data-v="${k+1}" class="${k+1 === energy ? 'on' : ''}">${x}</button>`).join('')}</div>
     <div class="field" style="margin-top:1rem"><label>Noter</label><textarea id="seNotes">${esc(s.notes)}</textarea></div>
@@ -1397,7 +1434,9 @@ function openSessionEdit(id){
   // Gemmes automatisk mens man retter og når arket lukkes
   let timer = null, deleted = false;
   const buildPatch = () => {
-    const start = new Date(sh.q('#seStart').value || s.started_at), dur = (int(sh.q('#seDur').value) || 0) * 60;
+    // Urørte felter beholder deres præcise værdi (felterne viser kun hele minutter)
+    const sv = sh.q('#seStart').value, dv = sh.q('#seDur').value;
+    const start = new Date(!sv || sv === startLocal ? s.started_at : sv), dur = dv === durMin ? (s.duration_sec || 0) : (int(dv) || 0) * 60;
     return {name: sh.q('#seName').value.trim() || s.name, started_at: start.toISOString(), ended_at: new Date(start.getTime() + dur*1000).toISOString(), duration_sec: dur, rpe, energy, notes: sh.q('#seNotes').value.trim()};
   };
   let lastSaved = JSON.stringify(buildPatch());
@@ -1840,6 +1879,8 @@ if(!window.supabase || typeof window.supabase.createClient !== 'function'){
   else showAuth('Kunne ikke indlæse — tjek internetforbindelsen og genindlæs siden.');
 } else {
   let recoveryMode = /type=recovery/.test(location.hash + location.search);
+  // Supabase sletter selv nøglen, når man er logget ud eller login er ugyldigt
+  const storedLogin = () => !!localStorage.getItem('sb-' + new URL(SUPABASE_URL).hostname.split('.')[0] + '-auth-token');
   sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { experimental: { passkey: true } } });
   const showRecovery = () => {
     $('auth').classList.remove('hidden'); $('app').classList.add('hidden');
@@ -1848,11 +1889,13 @@ if(!window.supabase || typeof window.supabase.createClient !== 'function'){
   };
   const hashErr = new URLSearchParams(location.hash.slice(1)).get('error_description');
   if(hashErr){ recoveryMode = false; history.replaceState(null, '', location.pathname); showAuth('Linket virker ikke længere (' + hashErr.replace(/\+/g, ' ') + '). Bed om et nyt med "Glemt adgangskode?".'); }
+  // Vis det gemte med det samme i stedet for at vente på, at login fornyes over nettet
+  if(!recoveryMode && !hashErr && storedLogin() && ls.get('traening-cache', null)) showApp();
   sb.auth.onAuthStateChange((event, session) => {
     if(event === 'PASSWORD_RECOVERY'){ recoveryMode = true; showRecovery(); return; }
     if(session && recoveryMode){ showRecovery(); return; }
     if(session) setTimeout(() => boot(session), 0);
-    else if(!navigator.onLine && ls.get('traening-cache', null)) showApp();
+    else if(storedLogin() && ls.get('traening-cache', null)) showApp(); // login kunne ikke fornyes lige nu (dårlig dækning): vis det gemte
     else { booted = false; showAuth(); }
   });
   const doLogin = async () => {
@@ -1903,5 +1946,21 @@ if(!window.supabase || typeof window.supabase.createClient !== 'function'){
 document.addEventListener('touchmove', e => { if(e.touches.length > 1) e.preventDefault(); }, {passive: false});
 
 if('serviceWorker' in navigator){
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(err => console.error('Service worker fejlede:', err)));
+  const SW = navigator.serviceWorker;
+  // Appen åbner fra telefonens lager. Er der kommet en ny version, genindlæses siden, når man ikke er midt i noget.
+  // Browseren kan geninstallere den samme version (fx efter et mislykket tjek uden net), så der sammenlignes på lagerets navn.
+  const version = async () => (await caches.keys()).filter(k => /^traening-v\d+$/.test(k)).join();
+  const loaded = SW.controller ? version() : null; // null: første besøg, siden er lige hentet fra nettet
+  let updated = false;
+  const useNewVersion = () => {
+    if(!updated || sheets.length || !$('workout').classList.contains('hidden') || $('app').classList.contains('hidden')) return;
+    updated = false; location.reload();
+  };
+  SW.addEventListener('controllerchange', async () => { if(loaded && await loaded !== await version()){ updated = true; useNewVersion(); } });
+  document.addEventListener('visibilitychange', () => {
+    if(document.visibilityState !== 'visible') return;
+    useNewVersion();
+    SW.getRegistration().then(r => r && r.update()).catch(() => {});
+  });
+  window.addEventListener('load', () => SW.register('sw.js', {updateViaCache: 'none'}).catch(err => console.error('Service worker fejlede:', err)));
 }

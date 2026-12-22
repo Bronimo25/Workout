@@ -1,4 +1,6 @@
-const CACHE_NAME = 'traening-v14';
+// VIGTIGT: hæv nummeret i CACHE_NAME, hver gang en af filerne herunder ændres. Appen åbner fra telefonens lager,
+// og det er kun en ændring i denne fil, der får telefonerne til at hente en ny version.
+const CACHE_NAME = 'traening-v15';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -14,34 +16,45 @@ const SHELL_FILES = [
   './bronimo-sheet.js',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js'
 ];
+const MEDIA_CACHE = 'traening-media-v1'; // øvelsesbilleder og skrifttyper, beholdes ved nye versioner
 
+// Hele versionen hentes samlet og uden om browserens 10 minutters cache, så html, css og js altid passer sammen
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE_NAME)
+    .then(cache => cache.addAll(SHELL_FILES.map(f => new Request(f, {cache: 'reload'}))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('traening-') && k !== CACHE_NAME && k !== MEDIA_CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
-// Netværk først (nyeste udgave), cache som fallback — så appen kan åbnes i et fitnesscenter uden dækning.
-// Supabase-kald røres ikke; kun appens egne filer og supabase-js fra CDN.
+// Telefonens lager først, så appen åbner med det samme, også uden dækning eller på et dårligt net.
+// Supabase-kald røres ikke.
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
-  const url = new URL(event.request.url);
-  const isShell = url.origin === self.location.origin || url.hostname === 'cdn.jsdelivr.net';
-  if (!isShell) return;
-  event.respondWith(
-    fetch(event.request)
-      .then(response => {
-        if (response.ok) { const copy = response.clone(); caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy)); }
-        return response;
-      })
-      .catch(() => caches.match(event.request).then(cached => cached || (event.request.mode === 'navigate' ? caches.match('./index.html') : undefined)))
-  );
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  const own = url.origin === self.location.origin;
+  const font = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+  if (!own && !font && url.hostname !== 'cdn.jsdelivr.net') return;
+  event.respondWith((async () => {
+    const shell = await caches.open(CACHE_NAME);
+    // ignoreSearch: siden beder om app.js?v=…, men filen ligger som app.js
+    const hit = await shell.match(req.mode === 'navigate' ? './index.html' : req, {ignoreSearch: own});
+    if (hit) return hit;
+    if (!font && !(own && url.pathname.includes('/img/'))) return fetch(req);
+    const media = await caches.open(MEDIA_CACHE);
+    const saved = await media.match(req);
+    if (saved) return saved;
+    const res = await fetch(req);
+    if (res.ok) event.waitUntil(media.put(req, res.clone()));
+    return res;
+  })());
 });
 
 // ---------- Push-notifikationer ----------
