@@ -1,6 +1,6 @@
 // VIGTIGT: hæv nummeret i CACHE_NAME, hver gang en af filerne herunder ændres. Appen åbner fra telefonens lager,
 // og det er kun en ændring i denne fil, der får telefonerne til at hente en ny version.
-const CACHE_NAME = 'traening-v15';
+const CACHE_NAME = 'traening-v16';
 const SHELL_FILES = [
   './',
   './index.html',

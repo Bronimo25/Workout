@@ -393,7 +393,7 @@ function viewHome(){
       </div>
       <div class="week">${days}</div>
     </div>
-    <div class="stats">
+    <div class="stats home">
       <div class="stat"><div class="sl">Volumen</div><div class="sv">${vol >= 1000 ? fmt(vol/1000, 1) + '<small>t</small>' : fmt(vol, 0) + '<small>kg</small>'}</div></div>
       <div class="stat"><div class="sl">Cardio</div><div class="sv">${fmt(km, 1)}<small>km</small></div></div>
       <div class="stat"><div class="sl">Kropsvægt</div><div class="sv">${lastW && lastW.weight_kg ? fmt(lastW.weight_kg, 1) + '<small>kg</small>' : '<small>—</small>'}</div></div>
@@ -1369,7 +1369,7 @@ function viewHistory(){
     <div class="card">
       <div class="cal-head"><button data-cal="-1" type="button" aria-label="Forrige måned">‹</button><b>${MONTHS[cm.m]} ${cm.y}</b><button data-cal="1" type="button" ${isCur ? 'disabled style="opacity:.3"' : ''} aria-label="Næste måned">›</button></div>
       <div class="cal">${cal}</div>
-      <div class="legend" style="padding:0 1rem .9rem"><span><i style="background:var(--accent)"></i>Styrke</span><span><i style="background:var(--cardio)"></i>Cardio</span><span style="margin-left:auto">${monthCount} træning${monthCount === 1 ? '' : 'er'}</span></div>
+      <div class="legend" style="padding:0 1rem .9rem"><span><i style="background:var(--accent-fill)"></i>Styrke</span><span><i style="background:var(--cardio-fill)"></i>Cardio</span><span style="margin-left:auto">${monthCount} træning${monthCount === 1 ? '' : 'er'}</span></div>
     </div>
     ${[...groups.values()].map(g => {
       const secs = g.list.reduce((a, s) => a + (s.duration_sec || 0), 0);
@@ -1473,7 +1473,7 @@ function openSessionEdit(id){
 /* =========================================================
    Fremskridt
    ========================================================= */
-function lineChart(pts, {color = 'var(--accent)', fmtY = v => fmt(v), invert = false, h = 150} = {}){
+function lineChart(pts, {color = 'var(--accent-line)', fmtY = v => fmt(v), invert = false, h = 150} = {}){
   if(pts.length < 2) return `<p class="muted" style="margin:.4rem 0">Graf vises, når der er mindst to registreringer.</p>`;
   const W = 320, H = h, pl = 36, pr = 8, pt = 10, pb = 20;
   const xs = pts.map(p => +p.x), ys = pts.map(p => p.y);
@@ -1492,7 +1492,7 @@ function lineChart(pts, {color = 'var(--accent)', fmtY = v => fmt(v), invert = f
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">
     <defs><linearGradient id="${gid}" x1="0" x2="0" y1="${invert ? 1 : 0}" y2="${invert ? 0 : 1}"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
     ${grid}<path d="${area}" fill="url(#${gid})"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
-    ${pts.map(p => `<circle cx="${X(+p.x).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="${p.y === best ? 4.5 : 2.6}" fill="${p.y === best ? 'var(--gold)' : color}" stroke="var(--bg-alt)" stroke-width="1.5"/>`).join('')}
+    ${pts.map(p => `<circle cx="${X(+p.x).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="${p.y === best ? 4.5 : 2.6}" fill="${p.y === best ? 'var(--gold-fill)' : color}" stroke="var(--bg-alt)" stroke-width="1.5"/>`).join('')}
     <text x="${pl}" y="${H - 4}">${dl(x0)}</text><text x="${W - pr}" y="${H - 4}" text-anchor="end">${dl(x1)}</text></svg>`;
 }
 function barChart(bars, colors, fmtY = v => fmt(v, 0)){
@@ -1527,8 +1527,8 @@ function viewProgress(){
   });
   const cur = stats[stats.length - 1];
   const timeChart = `<div class="card chart-card"><div class="chart-title"><b>Træningstid pr. uge</b><span>${fmt(cur.strength + cur.cardio, 0)} min denne uge</span></div>
-    ${barChart(stats.map((s, i) => ({label: s.label, values: [s.strength, s.cardio], cur: i === stats.length - 1})), ['var(--accent)', 'var(--cardio)'])}
-    <div class="legend"><span><i style="background:var(--accent)"></i>Styrke</span><span><i style="background:var(--cardio)"></i>Cardio</span></div></div>`;
+    ${barChart(stats.map((s, i) => ({label: s.label, values: [s.strength, s.cardio], cur: i === stats.length - 1})), ['var(--accent-fill)', 'var(--cardio-fill)'])}
+    <div class="legend"><span><i style="background:var(--accent-fill)"></i>Styrke</span><span><i style="background:var(--cardio-fill)"></i>Cardio</span></div></div>`;
   if(seg === 'cardio') return segHtml + viewCardioProgress(stats) + `<div style="height:.8rem"></div>` + timeChart;
   return segHtml + viewStrengthProgress(stats) + `<div style="height:.8rem"></div>` + timeChart;
 }
@@ -1569,7 +1569,7 @@ function viewStrengthProgress(stats){
       <button class="link-btn" data-exhist type="button" style="margin-top:.4rem">Se alle sæt ›</button>
     </div>
     <div class="section-label">Ugentlig volumen <span class="r muted">${fmt(stats[stats.length-1].vol/1000, 1)} t denne uge</span></div>
-    <div class="card chart-card">${barChart(stats.map((s, i) => ({label: s.label, values: [s.vol/1000], cur: i === stats.length - 1})), ['var(--accent)'], v => fmt(v, 0) + 't')}</div>
+    <div class="card chart-card">${barChart(stats.map((s, i) => ({label: s.label, values: [s.vol/1000], cur: i === stats.length - 1})), ['var(--accent-fill)'], v => fmt(v, 0) + 't')}</div>
     <div class="section-label">Sæt pr. muskelgruppe · 30 dage</div>
     <div class="card pad">${musc.size ? [...musc.entries()].sort((a, b) => b[1] - a[1]).map(([m, n]) => `<div class="hbar"><span class="l">${esc(m)}</span><span class="b"><span style="width:${n/mMax*100}%"></span></span><span class="v">${n}</span></div>`).join('') : '<p class="muted" style="margin:0">Ingen styrkesæt de sidste 30 dage.</p>'}</div>
     <div class="section-label">Rekorder</div>
@@ -1594,11 +1594,11 @@ function viewCardioProgress(stats){
   const longest = per.reduce((a, p) => Math.max(a, p.t), 0);
   return top + `
     <select class="ex-select" id="progCardio">${opts.map(o => `<option value="${esc(o.key)}" ${o.key === key ? 'selected' : ''}>${esc(o.name)} (${o.n}×)</option>`).join('')}</select>
-    ${distPts.length ? `<div class="card chart-card"><div class="chart-title"><b>Distance</b><span>Længst ${fmt(b.distance, 2)} km</span></div>${lineChart(distPts, {color: 'var(--cardio)', fmtY: v => fmt(v, 1)})}</div><div style="height:.8rem"></div>` : ''}
-    ${pacePts.length ? `<div class="card chart-card"><div class="chart-title"><b>Tempo</b><span>Bedst ${fmtPace(b.pace)}</span></div>${lineChart(pacePts, {color: 'var(--cardio)', fmtY: v => fmtClock(v), invert: true})}<p class="muted" style="margin:.3rem 0 0;font-size:.76rem">Højere er hurtigere.</p></div><div style="height:.8rem"></div>` : ''}
-    ${!distPts.length ? `<div class="card chart-card"><div class="chart-title"><b>Tid</b><span>Længst ${fmtDur(longest)}</span></div>${lineChart(timePts, {color: 'var(--cardio)', fmtY: v => fmt(v, 0)})}</div><div style="height:.8rem"></div>` : ''}
+    ${distPts.length ? `<div class="card chart-card"><div class="chart-title"><b>Distance</b><span>Længst ${fmt(b.distance, 2)} km</span></div>${lineChart(distPts, {color: 'var(--cardio-line)', fmtY: v => fmt(v, 1)})}</div><div style="height:.8rem"></div>` : ''}
+    ${pacePts.length ? `<div class="card chart-card"><div class="chart-title"><b>Tempo</b><span>Bedst ${fmtPace(b.pace)}</span></div>${lineChart(pacePts, {color: 'var(--cardio-line)', fmtY: v => fmtClock(v), invert: true})}<p class="muted" style="margin:.3rem 0 0;font-size:.76rem">Højere er hurtigere.</p></div><div style="height:.8rem"></div>` : ''}
+    ${!distPts.length ? `<div class="card chart-card"><div class="chart-title"><b>Tid</b><span>Længst ${fmtDur(longest)}</span></div>${lineChart(timePts, {color: 'var(--cardio-line)', fmtY: v => fmt(v, 0)})}</div><div style="height:.8rem"></div>` : ''}
     <div class="section-label">Km pr. uge <span class="r muted">${fmt(stats[stats.length-1].km, 1)} km denne uge</span></div>
-    <div class="card chart-card">${barChart(stats.map((s, i) => ({label: s.label, values: [s.km], cur: i === stats.length - 1})), ['var(--cardio)'], v => fmt(v, 0))}</div>
+    <div class="card chart-card">${barChart(stats.map((s, i) => ({label: s.label, values: [s.km], cur: i === stats.length - 1})), ['var(--cardio-fill)'], v => fmt(v, 0))}</div>
     <div class="section-label">Seneste</div>
     <div class="list">${h.slice().reverse().slice(0, 6).map(x => { const s = x.sets[0]; return `<button class="row" data-session="${x.session.id}" type="button" style="min-height:52px"><span class="t"><b>${dayLabel(x.session.started_at)}</b><small>${[s.duration_sec ? fmtDur(s.duration_sec) : '', s.distance_km ? fmt(s.distance_km, 2) + ' km' : '', s.avg_hr ? '♥ ' + s.avg_hr : ''].filter(Boolean).join(' · ')}</small></span><span class="r">${s.distance_km && s.duration_sec ? fmtPace(paceOf(s.duration_sec, s.distance_km)) : ''}${s.is_pr ? ' 🏆' : ''}</span></button>`; }).join('')}</div>`;
 }
@@ -1614,8 +1614,8 @@ function viewBody(){
     <div class="stats" style="margin-top:0;margin-bottom:.8rem"><div class="stat"><div class="sl">Vægt</div><div class="sv">${last ? fmt(last.y) + '<small>kg</small>' : '–'}</div></div>
       <div class="stat"><div class="sl">4 uger</div><div class="sv">${diff == null ? '–' : (diff > 0 ? '+' : '') + fmt(diff) + '<small>kg</small>'}</div></div>
       <div class="stat"><div class="sl">${fat ? 'Fedt' : hr ? 'Hvilepuls' : 'Talje'}</div><div class="sv">${fat ? fmt(fat.body_fat_pct) + '<small>%</small>' : hr ? hr.resting_hr + '<small>bpm</small>' : waist ? fmt(waist.waist_cm) + '<small>cm</small>' : '–'}</div></div></div>
-    <div class="card chart-card"><div class="chart-title"><b>Kropsvægt</b><span>${pts.length} målinger</span></div>${lineChart(pts, {color: 'var(--positive)', fmtY: v => fmt(v, 1)})}</div>
-    ${fatPts.length > 1 ? `<div style="height:.8rem"></div><div class="card chart-card"><div class="chart-title"><b>Fedtprocent</b><span>${fmt(fatPts[fatPts.length-1].y)} %</span></div>${lineChart(fatPts, {color: 'var(--cardio)', fmtY: v => fmt(v, 1)})}</div>` : ''}
+    <div class="card chart-card"><div class="chart-title"><b>Kropsvægt</b><span>${pts.length} målinger</span></div>${lineChart(pts, {color: 'var(--positive-fill)', fmtY: v => fmt(v, 1)})}</div>
+    ${fatPts.length > 1 ? `<div style="height:.8rem"></div><div class="card chart-card"><div class="chart-title"><b>Fedtprocent</b><span>${fmt(fatPts[fatPts.length-1].y)} %</span></div>${lineChart(fatPts, {color: 'var(--cardio-line)', fmtY: v => fmt(v, 1)})}</div>` : ''}
     <button class="add-dashed" data-addbody type="button" style="margin-top:.8rem">+ Registrér måling</button>
     <div class="list">${state.body.slice(0, 30).map(b => `<div class="row" style="cursor:default;min-height:52px"><span class="t"><b>${dayLabel(b.measured_on)}</b><small>${[b.weight_kg ? fmt(b.weight_kg) + ' kg' : '', b.body_fat_pct ? 'fedt ' + fmt(b.body_fat_pct) + ' %' : '', b.waist_cm ? 'talje ' + fmt(b.waist_cm) + ' cm' : '', b.resting_hr ? 'hvilepuls ' + b.resting_hr : '', esc(b.note)].filter(Boolean).join(' · ')}</small></span><button class="icon-btn" data-delbody="${b.id}" type="button" aria-label="Slet" style="width:36px;height:36px;border:none;background:none;color:var(--muted)">✕</button></div>`).join('')}</div>`;
 }
