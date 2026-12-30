@@ -92,6 +92,7 @@ const state = {
   tab: ls.get('traening-tab', 'home'),
   active: ls.get('traening-active', null),
   queue: ls.get('traening-queue', []),
+  planSwaps: ls.get('traening-planbyt', []), // øvelser byttet i en plan, som serveren ikke har fået endnu
   ui: {prog: 'strength', progEx: null, progCardio: null, calMonth: null},
 };
 let D = {sessions: [], setsBySession: new Map(), exById: new Map(), hist: new Map(), byName: new Map()};
@@ -117,6 +118,29 @@ function derive(){
 }
 // Det, der følger med en træning i køen (kropsvægt, planens nye vægte, ny plan), vises med det samme, også før det er gemt på serveren
 function withWeights(items, weights){ return (items || []).map(it => it.kind !== 'cardio' && it.exercise_id && weights[it.exercise_id] != null ? Object.assign({}, it, {weight: weights[it.exercise_id]}) : it); }
+// Byt i planen: {id, plan_id, from (øvelsens nøgle), item (det nye punkt)}. Lægges i kø, så det også virker uden dækning.
+function swapInItems(items, sw){
+  const k = (items || []).findIndex(it => exKeyOf(it.exercise_id, it.name) === sw.from);
+  return k < 0 ? items : items.map((it, n) => n === k ? sw.item : it);
+}
+const applyPlanSwap = sw => { state.plans = state.plans.map(p => p.id === sw.plan_id ? Object.assign({}, p, {items: swapInItems(p.items, sw)}) : p); };
+function queuePlanSwap(sw){
+  sw = Object.assign({id: uuid()}, sw);
+  state.planSwaps.push(sw); ls.set('traening-planbyt', state.planSwaps);
+  applyPlanSwap(sw); saveCache(); render();
+  flushQueue();
+}
+async function flushPlanSwaps(){
+  while(state.planSwaps.length){
+    const sw = state.planSwaps[0];
+    // Planen hentes først, så ændringer lavet i den imens ikke overskrives
+    let r = await sb.from('workout_plans').select('items').eq('id', sw.plan_id).maybeSingle();
+    if(!r.error && r.data) r = await sb.from('workout_plans').update({items: swapInItems(r.data.items, sw)}).eq('id', sw.plan_id);
+    if(r.error && !r.error.code) throw r.error; // netværk: prøv igen senere
+    if(r.error){ console.error('Byt i planen', r.error); showToast('Planen kunne ikke gemmes: ' + r.error.message); }
+    state.planSwaps = state.planSwaps.filter(x => x.id !== sw.id); ls.set('traening-planbyt', state.planSwaps); savedJobs++;
+  }
+}
 function applyQueue(){
   for(const q of state.queue){
     if(q.body && !state.body.some(b => b.id === q.body.id)) state.body = [q.body, ...state.body].sort((a, b) => b.measured_on.localeCompare(a.measured_on));
@@ -146,9 +170,9 @@ function saveCache(){ ls.set('traening-cache', {exercises: state.exercises, plan
 function loadCache(){ const c = ls.get('traening-cache', null); if(c) Object.assign(state, c); derive(); }
 function setSync(mode){
   const dot = $('syncDot'); if(!dot) return;
-  const m = mode || (!navigator.onLine ? 'offline' : state.queue.length ? 'pending' : '');
+  const m = mode || (!navigator.onLine ? 'offline' : state.queue.length + state.planSwaps.length ? 'pending' : '');
   dot.className = 'sync-dot' + (m ? ' ' + m : '');
-  dot.title = m === 'offline' ? 'Offline' : m === 'pending' ? `${state.queue.length} træning venter på at blive gemt` : 'Synkroniseret';
+  dot.title = m === 'offline' ? 'Offline' : m === 'pending' ? (state.queue.length ? `${state.queue.length} træning venter på at blive gemt` : 'En ændret plan venter på at blive gemt') : 'Synkroniseret';
 }
 async function fetchAll(table, col, asc){
   const out = [];
@@ -173,7 +197,7 @@ async function refresh(){
       fetchAll('workout_body', 'measured_on', false), sb.from('workout_settings').select('*').maybeSingle()
     ]);
     if(before !== savedJobs){ refreshing = false; return refresh(); } // en træning blev gemt imens: svaret kan mangle den
-    Object.assign(state, {exercises, plans, sessions, sets, body}); applyQueue();
+    Object.assign(state, {exercises, plans, sessions, sets, body}); state.planSwaps.forEach(applyPlanSwap); applyQueue();
     if(settings.data) state.settings = Object.assign({}, DEFAULT_SETTINGS, pickSettings(settings.data));
     saveCache(); derive(); render(); setSync();
   }catch(e){ console.error('Kunne ikke hente data', e); setSync('offline'); }
@@ -192,10 +216,12 @@ async function saveExtras(q){
 }
 let flushing = false;
 async function flushQueue(){
-  if(!sb || flushing || !state.queue.length){ setSync(); return; }
+  if(!sb || flushing || !(state.queue.length || state.planSwaps.length)){ setSync(); return; }
   flushing = true; setSync('pending');
+  let ok = false;
   try{
     if(!await hasSession()) throw new Error('intet gyldigt login lige nu');
+    await flushPlanSwaps(); // før træningerne, så den nye øvelses vægt kan gemmes i planen
     while(state.queue.length){
       const q = state.queue[0];
       let r = await sb.from('workout_sessions').upsert(q.session); if(r.error) throw r.error;
@@ -206,12 +232,13 @@ async function flushQueue(){
       state.sessions = state.sessions.filter(s => s.id !== q.session.id).concat([q.session]);
       state.sets = state.sets.filter(s => s.session_id !== q.session.id).concat(q.sets);
     }
-    saveCache();
+    saveCache(); ok = true;
   }catch(e){
     console.error('Synk fejlede', e);
     if(e && e.code && navigator.onLine) showToast('Kunne ikke gemme træningen: ' + (e.message || e.code));
   }
   flushing = false; derive(); render(); setSync();
+  if(ok && (state.queue.length || state.planSwaps.length)) flushQueue(); // kom til imens
 }
 window.addEventListener('online', () => { setSync(); flushQueue(); refresh(); });
 window.addEventListener('offline', () => setSync());
@@ -699,6 +726,10 @@ function openPlanEditor(plan){
       draw(); schedule();
     }});
     else if(b.dataset.mv){ const i = +b.dataset.i, j = i + (+b.dataset.mv); if(j < 0 || j >= p.items.length) return; [p.items[i], p.items[j]] = [p.items[j], p.items[i]]; draw(); schedule(); }
+    else if(b.dataset.swap != null){
+      const it = p.items[+b.dataset.swap];
+      openSwap({ref: exOfItem(it), skip: p.items, onPick: ex => { const i = p.items.indexOf(it); if(i < 0) return; p.items[i] = swappedItem(it, ex); draw(); schedule(); }});
+    }
     else if(b.dataset.rm != null){ p.items.splice(+b.dataset.rm, 1); draw(); schedule(); }
   });
   if(isEdit){
@@ -725,7 +756,7 @@ function planItemHtml(it, i, n){
     <div class="pe-grid" style="grid-template-columns:1fr 1fr">
       <div><label>Minutter</label><input inputmode="decimal" data-i="${i}" data-f="duration_min" value="${inputNum(it.duration_min)}" placeholder="–"></div>
       <div><label>Distance km</label><input inputmode="decimal" data-i="${i}" data-f="distance_km" value="${inputNum(it.distance_km)}" placeholder="–"></div></div>
-    <input class="pe-note" data-i="${i}" data-f="note" value="${esc(it.note)}" placeholder="Note, fx intervaller eller zone 2"></div>`;
+    <div class="pe-last"><input class="pe-note" data-i="${i}" data-f="note" value="${esc(it.note)}" placeholder="Note, fx intervaller eller zone 2"><button class="swap-btn" type="button" data-swap="${i}" aria-label="Byt ${esc(it.name)}">⇄ Byt</button></div></div>`;
   const rests = [0, 30, 45, 60, 90, 120, 150, 180, 240, 300];
   const r = it.rest ?? state.settings.default_rest_sec;
   if(!rests.includes(r)) rests.push(r);
@@ -735,7 +766,7 @@ function planItemHtml(it, i, n){
       <div><label>Reps</label><input inputmode="numeric" data-i="${i}" data-f="reps" value="${inputNum(it.reps)}" placeholder="8"></div>
       <div><label>Kg</label><input inputmode="decimal" data-i="${i}" data-f="weight" value="${inputNum(it.weight)}" placeholder="–"></div>
       <div><label>Pause</label><select data-i="${i}" data-f="rest">${rests.sort((a, b) => a - b).map(x => `<option value="${x}" ${x === r ? 'selected' : ''}>${x ? fmtClock(x) : 'Ingen'}</option>`).join('')}</select></div></div>
-    <input class="pe-note" data-i="${i}" data-f="note" value="${esc(it.note)}" placeholder="Note, fx tempo eller greb"></div>`;
+    <div class="pe-last"><input class="pe-note" data-i="${i}" data-f="note" value="${esc(it.note)}" placeholder="Note, fx tempo eller greb"><button class="swap-btn" type="button" data-swap="${i}" aria-label="Byt ${esc(it.name)}">⇄ Byt</button></div></div>`;
 }
 
 /* ---------- Øvelsesvælger ---------- */
@@ -1028,7 +1059,7 @@ function exHtml(e, i){
   }
   return `<div class="ex ${complete ? 'complete' : ''}" data-i="${i}">
     <div class="ex-head"><button class="thumb-btn" data-act="info" type="button" aria-label="Sådan gør du">${exThumb(e.name, e.kind, 46)}</button><div class="t" data-act="info"><b>${esc(e.name)}</b>${meta.length ? `<small>${esc(meta.join(' · '))}</small>` : ''}</div>
-      <button class="mini" data-act="menu" type="button" aria-label="Flere valg">⋯</button></div>
+      <button class="swap-btn" data-act="swap" type="button" aria-label="Byt ${esc(e.name)}">⇄<span> Byt</span></button><button class="mini" data-act="menu" type="button" aria-label="Flere valg">⋯</button></div>
     ${e.note ? `<div class="ex-note">📝 ${esc(e.note)}</div>` : ''}
     ${sug ? `<button class="suggest-chip" data-act="sug" data-w="${sug}" type="button">↑ Prøv ${fmt(sug)} kg i dag</button>` : ''}
     ${rows}
@@ -1088,6 +1119,7 @@ wkBody.addEventListener('click', async e => {
     if(s.sw){ s.swAcc += (Date.now() - s.sw)/1000; s.sw = null; s.dur = durInput(Math.round(s.swAcc)); }
     else { s.swAcc = parseDur(s.dur) || 0; s.sw = Date.now(); s.done = false; keepAwake(); }
   }
+  else if(act === 'swap') return swapInWorkout(ent);
   else if(act === 'menu') return openExerciseMenu(i);
   else if(act === 'info') return openExerciseInfo(ent.exercise_id ? (D.exById.get(ent.exercise_id) || {id: ent.exercise_id, name: ent.name, kind: ent.kind}) : {name: ent.name, kind: ent.kind, muscle: ent.muscle, equipment: ent.equipment});
   saveActive(); renderWorkout();
@@ -1143,7 +1175,6 @@ function openExerciseMenu(i){
     <div class="list" style="margin-bottom:1rem">
       <button class="row" data-m="up" type="button" ${i === 0 ? 'disabled' : ''}><span class="ic">↑</span><span class="t"><b>Flyt op</b></span></button>
       <button class="row" data-m="down" type="button" ${i === a.ex.length - 1 ? 'disabled' : ''}><span class="ic">↓</span><span class="t"><b>Flyt ned</b></span></button>
-      <button class="row" data-m="swap" type="button"><span class="ic">🔄</span><span class="t"><b>Erstat øvelse</b><small>Fx hvis maskinen er optaget</small></span></button>
       <button class="row" data-m="info" type="button"><span class="ic">ℹ️</span><span class="t"><b>Sådan gør du</b><small>Forklaring og billeder</small></span></button>
       <button class="row" data-m="history" type="button"><span class="ic">📈</span><span class="t"><b>Se historik</b></span></button>
       <button class="row" data-m="remove" type="button"><span class="ic" style="background:color-mix(in srgb, var(--urgent) 15%, transparent)">🗑️</span><span class="t"><b style="color:var(--urgent)">Fjern fra træningen</b></span></button>
@@ -1155,11 +1186,93 @@ function openExerciseMenu(i){
     const m = b.dataset.m; apply();
     if(m === 'up' || m === 'down'){ const j = i + (m === 'up' ? -1 : 1); [a.ex[i], a.ex[j]] = [a.ex[j], a.ex[i]]; }
     else if(m === 'remove'){ if(ent.sets.some(x => x.done) && !await confirmSheet('Fjern øvelse?', `Du har logget sæt i ${ent.name}. De slettes.`, 'Fjern', true)) return; a.ex.splice(i, 1); }
-    else if(m === 'swap'){ s.close(); pickExercises({multi: false, kind: ent.kind, title: 'Erstat med', onPick: ([ex]) => { const n = makeEntry(ex, {sets: ent.sets.filter(x => x.type !== 'warmup').length, reps: ent.target.reps, rest: ent.rest}); a.ex[i] = n; saveActive(); renderWorkout(); }}); return; }
     else if(m === 'info'){ s.close(); openExerciseInfo(D.exById.get(ent.exercise_id) || {name: ent.name, kind: ent.kind, muscle: ent.muscle, equipment: ent.equipment}); return; }
     else if(m === 'history'){ s.close(); openExerciseHistory(exKeyOf(ent.exercise_id, ent.name), ent.name); return; }
     saveActive(); renderWorkout(); s.close();
   });
+}
+
+/* ---------- Byt øvelse ---------- */
+const exOfItem = it => D.exById.get(it.exercise_id) || D.byName.get(it.name.toLowerCase()) || {id: it.exercise_id || null, name: it.name, kind: it.kind || 'strength', muscle: it.muscle || '', equipment: it.equipment || ''};
+const lastWork = ex => { const l = lastFor(exKeyOf(ex.id, ex.name)); return l ? l.sets.filter(x => x.set_type !== 'warmup') : []; };
+// Planens punkt med den nye øvelse: sæt, reps, pause og tid følger med. Kilo kommer fra sidst, den nye øvelse blev lavet, for vægte kan ikke overføres
+function swappedItem(it, ex){
+  if(ex.kind === 'cardio') return {exercise_id: ex.id, name: ex.name, kind: 'cardio', duration_min: it.duration_min ?? null, distance_km: exOfItem(it).equipment === ex.equipment ? it.distance_km ?? null : null, note: ''};
+  return {exercise_id: ex.id, name: ex.name, kind: 'strength', sets: it.sets ?? null, reps: it.reps ?? null, weight: Math.max(0, ...lastWork(ex).map(x => Number(x.weight_kg) || 0)) || null, rest: it.rest ?? state.settings.default_rest_sec, note: ''};
+}
+// skip = øvelser, der allerede er med. inPlan = tilbyd valget mellem kun i dag og også i planen. onPick(øvelse, ogsåIPlanen)
+function openSwap({ref, skip = [], inPlan = false, onPick}){
+  const skipKeys = new Set(skip.map(x => exKeyOf(x.exercise_id, x.name))), hidden = hiddenSet();
+  const all = swapSuggestions(ref, state.exercises.filter(e => !e.archived && !hidden.has(e.id) && !skipKeys.has(e.id)), e => D.hist.has(e.id));
+  const equipment = ['Alle', ...new Set([...all.filter(x => x.close), ...all.filter(x => !x.close && x.ex.muscle === ref.muscle)].map(x => x.ex.equipment).filter(Boolean))];
+  const m = swapMuscles(ref), muscles = [...m.main, ...m.also].join(', ') || ref.muscle;
+  let eq = 'Alle', sel = null, own = null; // own = valgt i hele kartoteket
+  const s = openSheet({title: 'Byt øvelse', full: true, body: `
+    <div class="swap-cur">${exThumb(ref.name, ref.kind, 52)}<div class="t"><small>I stedet for</small><b>${esc(ref.name)}</b><small>${esc(muscles.charAt(0).toUpperCase() + muscles.slice(1))}</small></div></div>
+    ${equipment.length > 2 ? '<div class="chips" id="swChips"></div>' : ''}
+    <div id="swList"></div>
+    <div style="text-align:center;margin:.9rem 0"><button class="link-btn" data-all type="button">Vis alle øvelser</button></div>`,
+    foot: inPlan ? '<button class="btn secondary" data-ok="today" type="button" disabled>Kun i dag</button><button class="btn" data-ok="plan" type="button" disabled>Også i planen</button>'
+                 : '<button class="btn" data-ok="today" type="button" disabled>Byt</button>'});
+  const row = ({ex, shared}) => {
+    const w = lastWork(ex), kg = Math.max(0, ...w.map(x => Number(x.weight_kg) || 0));
+    const last = !w.length ? 'ikke prøvet endnu' : ex.kind === 'cardio' ? 'prøvet før' : `sidst ${kg ? fmt(kg) + ' kg × ' : ''}${w[0].reps ?? '–'}${kg ? '' : ' reps'}`;
+    return `<button class="row swap-row ${sel === ex ? 'sel' : ''}" data-ex="${ex.id}" type="button" aria-pressed="${sel === ex}">${exThumb(ex.name, ex.kind, 52)}
+      <span class="t"><b>${esc(ex.name)}</b><small>${esc([ex.equipment, last].filter(Boolean).join(' · '))}</small>${shared.length ? `<span class="swap-m">${shared.slice(0, 3).map(x => `<i>✓ ${esc(x)}</i>`).join('')}</span>` : ''}</span>
+      <span class="info-btn" data-info="${ex.id}" role="button" aria-label="Sådan gør du">ⓘ</span></button>`;
+  };
+  const draw = () => {
+    if(s.q('#swChips')) s.q('#swChips').innerHTML = equipment.map(c => `<button class="chip ${c === eq ? 'on' : ''}" data-chip="${esc(c)}" type="button">${esc(c)}</button>`).join('');
+    const list = all.filter(x => (eq === 'Alle' || x.ex.equipment === eq) && x.ex !== own);
+    const close = list.filter(x => x.close).slice(0, 5), part = close.length < 3 ? list.filter(x => !x.close).slice(0, 5 - close.length) : [];
+    if(sel && sel !== own && ![...close, ...part].some(x => x.ex === sel)) sel = null;
+    const group = (title, arr) => arr.length ? `<div class="pick-head">${title}</div><div class="list">${arr.map(row).join('')}</div>` : '';
+    s.q('#swList').innerHTML = (own ? group('Dit valg', [all.find(x => x.ex === own) || {ex: own, shared: []}]) : '')
+      + group('Rammer omtrent det samme', close) + group('Ligner kun delvist', part)
+      || '<p class="muted" style="text-align:center;margin:1.4rem 0">Ingen oplagte forslag. Vælg selv i kartoteket.</p>';
+    s.qa('[data-ok]').forEach(b => { b.disabled = !sel; });
+  };
+  draw();
+  s.body.addEventListener('click', e => {
+    const c = e.target.closest('[data-chip]'); if(c){ eq = c.dataset.chip; return draw(); }
+    const inf = e.target.closest('[data-info]'); if(inf) return openExerciseInfo(inf.dataset.info);
+    const r = e.target.closest('[data-ex]'); if(r){ sel = own && own.id === r.dataset.ex ? own : all.find(x => x.ex.id === r.dataset.ex).ex; return draw(); }
+    if(e.target.closest('[data-all]')) pickExercises({multi: false, kind: ref.kind, title: 'Byt til', onPick: ([ex]) => { own = sel = ex; draw(); s.body.scrollTop = 0; }});
+  });
+  s.qa('[data-ok]').forEach(b => b.onclick = () => { if(!sel) return; const ex = sel, toPlan = b.dataset.ok === 'plan'; s.close(); onPick(ex, toPlan); });
+}
+function swapInWorkout(ent){
+  const a = state.active, key = exKeyOf(ent.exercise_id, ent.name);
+  const planItem = () => { const p = a.plan_id && state.plans.find(x => x.id === a.plan_id); return p && (p.items || []).find(it => exKeyOf(it.exercise_id, it.name) === key); };
+  openSwap({ref: exOfItem(ent), skip: a.ex, inPlan: !!planItem(), onPick: (ex, toPlan) => {
+    const i = a.ex.indexOf(ent); if(state.active !== a || i < 0) return;
+    // Tid på stopuret er træning, der er lavet: den skal ikke forsvinde
+    for(const s of ent.sets) if(!s.done && (s.sw || s.swAcc)){
+      if(s.sw){ s.swAcc += (Date.now() - s.sw)/1000; s.sw = null; s.dur = durInput(Math.round(s.swAcc)); }
+      s.done = true; s.done_at = new Date().toISOString(); checkPR(ent, s);
+    }
+    // Færdige sæt bliver stående på den gamle øvelse, og den nye overtager resten
+    const before = ent.sets.slice(), done = before.filter(s => s.done), left = before.filter(s => !s.done && s.type !== 'warmup').length;
+    const work = before.filter(s => s.type !== 'warmup').length, first = before[0] || {};
+    let n = null;
+    if(left || !toPlan || !done.length){
+      n = makeEntry(ex, ent.kind === 'cardio'
+        ? {duration_min: (parseDur(first.dur) || 0)/60 || null, distance_km: ent.equipment === ex.equipment ? num(first.dist) : null, rest: ent.rest}
+        : {sets: left || work || 3, reps: ent.target.reps, rest: ent.rest});
+      if(done.length){ ent.sets = done; a.ex.splice(i + 1, 0, n); } else a.ex[i] = n;
+    }
+    const old = toPlan && planItem(), item = old && swappedItem(old, ex);
+    if(old) queuePlanSwap({plan_id: a.plan_id, from: key, item});
+    saveActive(); renderWorkout();
+    showToast(`${n ? 'Byttet til' : 'Næste gang:'} ${ex.name}${old && n ? ', også i planen' : ''}`, {ms: 6000, action: 'Fortryd', onAction: () => {
+      if(old) queuePlanSwap({plan_id: a.plan_id, from: exKeyOf(ex.id, ex.name), item: old});
+      if(!n || state.active !== a) return;
+      const k = a.ex.indexOf(n); if(k < 0) return;
+      if(n.sets.some(s => s.done)){ showToast(`${ex.name} bliver stående i dag, for du har logget sæt i den`); return; }
+      if(done.length && a.ex.includes(ent)){ a.ex.splice(k, 1); ent.sets = ent.sets.concat(before.filter(s => !s.done)); } else a.ex[k] = ent;
+      saveActive(); renderWorkout();
+    }});
+  }});
 }
 
 /* ---------- Pause-timer, lyd og ur ---------- */

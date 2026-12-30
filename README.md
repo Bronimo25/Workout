@@ -16,7 +16,9 @@ og alle træningsdata er personlige (RLS på `auth.uid()`).
   - Sættyper: opvarmning (O), dropsæt (D), til failure (F) — tryk på sætnummeret
   - Cardio med stopur, distance, puls og kcal — tempo (min/km) og km/t beregnes live
   - 🏆 Rekorder opdages automatisk (tungeste vægt, estimeret 1RM, flest reps, længste distance, hurtigste tempo)
-  - Tilføj/erstat/flyt øvelser undervejs, noter pr. øvelse, minimér og fortsæt senere
+  - **⇄ Byt**: op til 5 forslag, der rammer omtrent de samme muskler, med filter på udstyr. Vælg "Kun i dag" eller "Også i planen".
+    Færdige sæt bliver stående på den gamle øvelse. Virker også uden dækning, og knappen findes også i plan-editoren
+  - Tilføj/flyt øvelser undervejs, noter pr. øvelse, minimér og fortsæt senere
   - Træningen ligger på telefonen indtil du gemmer, og gemmes i kø hvis der ikke er dækning
 - **Afslut**: RPE 1–10, dagsform, kropsvægt, noter, ret start/varighed, opdatér planen med dagens vægte eller gem som ny plan
 - **Historik**: kalender (styrke/cardio-farver), alle træninger pr. måned, detaljer med alle sæt, gentag, gem som plan, redigér, slet
@@ -32,6 +34,7 @@ og alle træningsdata er personlige (RLS på `auth.uid()`).
 
 ## Filer
 - `exinfo.js` — forklaringer og billedstier til de indbyggede øvelser (nøgle = navn)
+- `exswap.js` — reglerne bag forslagene i "Byt øvelse"
 - `quotes.js` — dagens motivationscitat (samme liste ligger i edge function'en)
 - `supabase/functions/traening-push/` — edge function der sender notifikationer (pg_cron hvert kvarter)
 - `img/ex/` — øvelsesbilleder (komprimeret til 480 px)
