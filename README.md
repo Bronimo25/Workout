@@ -43,5 +43,8 @@ og alle træningsdata er personlige (RLS på `auth.uid()`).
 Appen åbner fra telefonens lager (service worker), så den virker uden dækning. Hæv derfor altid `CACHE_NAME` i `sw.js`
 (og `?v=` i `index.html`), når en fil ændres. Ellers får telefonerne ikke den nye version.
 
+Et merge til `main` udruller automatisk via GitHub Pages (Actions → "pages build and deployment"). Hænger kørslen i kø, og kan den
+hverken stoppes eller genstartes, så starter næste ændring på `main` en ny.
+
 ## Database
 Se `supabase/schema.sql` (migration `workout_schema`).
